@@ -1,24 +1,22 @@
 import os
 import uuid
-import base64
 import json
 import re
-import io
 from typing import Any, Dict, List, Literal, Optional
 from datetime import datetime, timedelta
 
-from PIL import Image
-from pypdf import PdfReader
-import ollama
 from json_repair import repair_json
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, BackgroundTasks, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError, field_validator, ConfigDict
 import uvicorn
-from pymongo import MongoClient
 
 import transcription
+import assis_chat
+from anexos import preparar_anexo
+from form_persistence import persistir_formulario
+from recursos import client, MODELO, db
 from transcription_stream import stream_app
 
 # ==============================================================================
@@ -76,35 +74,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
-client = ollama.Client(host=OLLAMA_HOST)
-
-MODELO = os.getenv("OLLAMA_MODEL", "qwen2.5vl:7b")
-
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://database:27017")
-mongo_client = MongoClient(MONGO_URI)
-db = mongo_client["assis_db"]
-
-
 # ==============================================================================
 # HELPERS DE PROCESSAMENTO DE IMAGEM E EXTRAÇÃO DE JSON
 # ==============================================================================
-def otimizar_imagem_base64(conteudo_bytes: bytes, max_dim: int = 768) -> str:
-    """Redimensiona a imagem para no máximo max_dim px mantendo proporção e converte para JPEG RGB."""
-    try:
-        img = Image.open(io.BytesIO(conteudo_bytes))
-        if img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
-        if max(img.width, img.height) > max_dim:
-            img.thumbnail((max_dim, max_dim))
-        
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=85)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
-    except Exception:
-        return base64.b64encode(conteudo_bytes).decode("utf-8")
-
-
 def extrair_bloco_json(texto: str) -> str:
     """Extrai estritamente o objeto JSON entre a primeira '{' e a última '}', ignorando markdown ou sujeiras ao redor."""
     match = re.search(r'\{.*\}', texto, re.DOTALL)
@@ -440,26 +412,13 @@ Respond ONLY with a single valid, raw JSON object matching this structure. Do NO
 }
 """
 
-    caminho_temporario = None
     imagem_base64 = None
 
     try:
         if conteudo_arquivo and nome_arquivo:
-            extensao = nome_arquivo.lower().split('.')[-1]
-            
-            if extensao in ["png", "jpg", "jpeg", "webp"]:
-                imagem_base64 = otimizar_imagem_base64(conteudo_arquivo)
-            
-            elif extensao == "pdf":
-                caminho_temporario = f"temp_{id_sessao}_{nome_arquivo}"
-                with open(caminho_temporario, "wb") as f:
-                    f.write(conteudo_arquivo)
-                reader = PdfReader(caminho_temporario)
-                texto_extraido_pdf = "".join([p.extract_text() or "" for p in reader.pages])
-                texto_clinico += f"\n\n[CONTEÚDO EXTRAÍDO DO PDF]:\n{texto_extraido_pdf}"
-
-            elif extensao == "csv":
-                texto_clinico += f"\n\n[CONTEÚDO EXTRAÍDO DO CSV]:\n{conteudo_arquivo.decode('utf-8', errors='ignore')}"
+            imagens, texto_extra = preparar_anexo(conteudo_arquivo, nome_arquivo)
+            imagem_base64 = imagens[0] if imagens else None
+            texto_clinico += texto_extra
 
         mensagem_usuario: Dict[str, Any] = {
             "role": "user",
@@ -487,9 +446,6 @@ Respond ONLY with a single valid, raw JSON object matching this structure. Do NO
             messages=mensagens
         )
 
-        if caminho_temporario and os.path.exists(caminho_temporario):
-            os.remove(caminho_temporario)
-
         resposta_pura_llm = response['message']['content']
         resposta_limpa = extrair_bloco_json(resposta_pura_llm)
 
@@ -515,61 +471,19 @@ Respond ONLY with a single valid, raw JSON object matching this structure. Do NO
             nome_doc = f"Prontuário - {dados_prontuario.get('tipo_documento', 'Documento Clínico')}"
 
         sec_id = f"sec_{id_sessao}_1"
-
-        # 1. Salva o documento pai na coleção 'forms'
-        documento_mongo = {
-            "_id": id_sessao,  
-            "name": nome_doc,
-            "title": nome_doc,
-            "department": "Atendimento Clínico",
-            "metadata": {
-                "version": "1.0",
-                "active": True,
-                "origem": f"Vision Engine AI ({MODELO})"
-            },
-            "sections": [sec_id],
-            "resumo_narrativo": dados_prontuario.get("resumo_narrativo", ""),
-            "criado_em": dados_prontuario.get("criado_em", datetime.utcnow())
-        }
-        db.forms.insert_one(documento_mongo)
-
-        # 2. Prepara perguntas e array de IDs de perguntas
-        questoes_doc = []
-        questoes_ids = []
-        for q_idx, q in enumerate(todas_perguntas):
-            q_id = f"q_{id_sessao}_{q_idx + 1}"
-            questoes_ids.append(q_id)
-            titulo = q.get("title") or q.get("label", "Pergunta sem título")
-            questoes_doc.append({
-                "_id": q_id,
-                "section_id": sec_id,
-                "form_id": id_sessao,
-                "title": titulo,
-                "label": titulo,
-                "type": q.get("type", "ABERTA"),
-                "required": bool(q.get("required", False)),
-                "placeholder": q.get("placeholder", ""),
-                "options": q.get("options", []),
-                "parentItem": q.get("parentItem") or "",
-                "compositeFields": q.get("compositeFields", [])
-            })
-
-        # 3. Salva na coleção 'sections' com os campos exigidos pela assis_api (parentItem deve ser string)
-        secoes_doc = [{
-            "_id": sec_id,
-            "form_id": id_sessao,
-            "title": "Geral",
-            "order": 1,
-            "parentItem": "",
-            "subSections": [],
-            "questions": questoes_ids,
-            "tags": []
-        }]
-
-        if secoes_doc:
-            db.sections.insert_many(secoes_doc)
-        if questoes_doc:
-            db.questions.insert_many(questoes_doc)
+        perguntas_doc = [
+            {**q, "_id": f"q_{id_sessao}_{q_idx + 1}"}
+            for q_idx, q in enumerate(todas_perguntas)
+        ]
+        persistir_formulario(
+            db,
+            form_id=id_sessao,
+            nome=nome_doc,
+            secoes=[{"_id": sec_id, "title": "Geral", "questions": perguntas_doc}],
+            origem=f"Vision Engine AI ({MODELO})",
+            resumo_narrativo=dados_prontuario.get("resumo_narrativo", ""),
+            criado_em=dados_prontuario.get("criado_em", datetime.utcnow()),
+        )
 
         data_criacao = fila_de_sessoes.get(id_sessao, {}).get("criado_em", datetime.now())
         fila_de_sessoes[id_sessao] = {
@@ -579,8 +493,6 @@ Respond ONLY with a single valid, raw JSON object matching this structure. Do NO
         }
 
     except ValidationError as erro_schema:
-        if caminho_temporario and os.path.exists(caminho_temporario): 
-            os.remove(caminho_temporario)
         data_criacao = fila_de_sessoes.get(id_sessao, {}).get("criado_em", datetime.now())
         fila_de_sessoes[id_sessao] = {
             "status": "failed",
@@ -589,8 +501,6 @@ Respond ONLY with a single valid, raw JSON object matching this structure. Do NO
             "criado_em": data_criacao
         }
     except Exception as e:
-        if caminho_temporario and os.path.exists(caminho_temporario): 
-            os.remove(caminho_temporario)
         data_criacao = fila_de_sessoes.get(id_sessao, {}).get("criado_em", datetime.now())
         fila_de_sessoes[id_sessao] = {
             "status": "failed",
@@ -609,12 +519,19 @@ app.include_router(
     dependencies=[Depends(validar_token_bearer)]
 )
 
+app.include_router(
+    assis_chat.router,
+    prefix="/api/v1",
+    dependencies=[Depends(validar_token_bearer)]
+)
+
 # Ditado em tempo real (WebSocket); o token vai na primeira mensagem
 app.mount("/ws", stream_app)
 
 
 @app.on_event("startup")
 def carregar_whisper():
+    assis_chat.garantir_indices()
     # Handler síncrono roda na thread principal (ver get_whisper_model)
     transcription.get_whisper_model()
 

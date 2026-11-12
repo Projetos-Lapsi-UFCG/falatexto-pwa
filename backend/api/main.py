@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGINS
-from .routers import forms, sections, questions, submissions, vision
+from .routers import assis_chat, forms, sections, questions, submissions, vision
 
 DESCRIPTION = """
 API do **Fala-Texto**, sistema de documentação clínica.
@@ -43,6 +43,10 @@ tags_metadata = [
         "name": "vision",
         "description": "Integração com o Vision Engine para extração de dados clínicos via LLM.",
     },
+    {
+        "name": "assis-chat",
+        "description": "Criação de formulários conversando com o Assis (LLM com humano no circuito).",
+    },
 ]
 
 app = FastAPI(
@@ -70,6 +74,7 @@ app.include_router(sections.router, prefix=API_V1_PREFIX)
 app.include_router(questions.router, prefix=API_V1_PREFIX)
 app.include_router(submissions.router, prefix=API_V1_PREFIX)
 app.include_router(vision.router, prefix=API_V1_PREFIX)
+app.include_router(assis_chat.router, prefix=API_V1_PREFIX)
 
 
 @app.get("/", tags=["health"], summary="Verifica se a API está no ar")

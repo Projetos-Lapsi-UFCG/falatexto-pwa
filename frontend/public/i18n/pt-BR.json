@@ -6,21 +6,21 @@
     "SKIP_NEXT_TIME": "Pular na próxima vez",
     "EXIT": "Sair",
     "FEATURES": {
-    "IMAGE_TO_FORM": {
-      "TITLE": "Imagem para Formulário",
-      "DESCRIPTION": "Fotografe um formulário físico e preencha digitalmente"
+      "IMAGE_TO_FORM": {
+        "TITLE": "Imagem para Formulário",
+        "DESCRIPTION": "Fotografe um formulário físico e preencha digitalmente"
       },
-    "VOICE_DICTATION": {
-      "TITLE": "Ditado por Voz",
-      "DESCRIPTION": "Responda às perguntas do formulário apenas com sua voz"
+      "VOICE_DICTATION": {
+        "TITLE": "Ditado por Voz",
+        "DESCRIPTION": "Responda às perguntas do formulário apenas com sua voz"
       },
-    "SMART_ORGANIZATION": {
-      "TITLE": "Organização Inteligente",
-      "DESCRIPTION": "Organize seus formulários por tipo, data ou área"
+      "SMART_ORGANIZATION": {
+        "TITLE": "Organização Inteligente",
+        "DESCRIPTION": "Organize seus formulários por tipo, data ou área"
       },
-    "QUICK_ACCESS": {
-      "TITLE": "Acesso Rápido",
-      "DESCRIPTION": "Acesse seus formulários salvos a qualquer momento"
+      "QUICK_ACCESS": {
+        "TITLE": "Acesso Rápido",
+        "DESCRIPTION": "Acesse seus formulários salvos a qualquer momento"
       },
       "SECURE_STORAGE": {
         "TITLE": "Armazenamento Seguro",
@@ -177,6 +177,69 @@
       },
       "SUCCESS": {
         "QUEUED": "Processamento enviado (sessão {{id}})"
+      }
+    },
+    "ASSIS_OPTIONS": {
+      "TITLE": "Criar com o Assis",
+      "SUBTITLE": "Escolha como prefere trabalhar com o assistente de IA.",
+      "CHAT_TITLE": "Criar conversando",
+      "CHAT_DESCRIPTION": "O Assis faz perguntas e monta o formulário com você, passo a passo. Você revisa tudo antes de salvar.",
+      "CHAT_FEATURE_STEPS": "Uma pergunta por vez, com pré-visualização ao vivo",
+      "CHAT_FEATURE_VOICE": "Responda digitando ou falando",
+      "CHAT_FEATURE_FILE": "Anexe uma imagem ou PDF e escolha o que aproveitar",
+      "CHAT_START": "Conversar com o Assis"
+    },
+    "ASSIS_CHAT": {
+      "TITLE": "Assis",
+      "UNTITLED": "Formulário sem nome",
+      "LOADING": "Preparando a conversa…",
+      "TYPING": "Assis está digitando…",
+      "PLACEHOLDER": "Escreva sua resposta…",
+      "PLACEHOLDER_NAME": "Digite ou fale o nome do formulário…",
+      "HINT": "Enter envia · Shift+Enter quebra a linha",
+      "SEND": "Enviar",
+      "ATTACH": "Anexar imagem ou PDF",
+      "RESTART": "Recomeçar conversa",
+      "NEW_CHAT": "Nova conversa",
+      "FINALIZE": "Criar formulário",
+      "FINALIZED": "Formulário criado.",
+      "QUICK": {
+        "REVIEW": "Revisar formulário",
+        "REVIEW_TEXT": "Acho que é isso. Pode revisar o formulário comigo?"
+      },
+      "DRAFT": {
+        "TITLE": "Rascunho",
+        "TOGGLE": "Rascunho ({{count}})",
+        "CLOSE": "Fechar rascunho",
+        "EMPTY": "As perguntas aparecem aqui conforme vocês conversam.",
+        "SECTION_EMPTY": "Seção sem perguntas (será ignorada).",
+        "EDIT": "Editar título",
+        "REMOVE": "Remover pergunta",
+        "MISSING": "Antes de criar:"
+      },
+      "TYPES": {
+        "TEXTO": "Texto",
+        "NUMERO": "Número",
+        "DATA": "Data",
+        "ESTIMULADA": "Escolha única",
+        "MULTIPLA": "Múltipla escolha",
+        "COMPOSTA": "Composta"
+      },
+      "PENDING": {
+        "TITLE": "{{count}} item(ns) encontrados em {{file}}",
+        "ACCEPT": "Adicionar ({{count}})",
+        "DISCARD": "Descartar",
+        "FORM_NAME": "Nome do formulário: {{name}}"
+      },
+      "SUCCESS": {
+        "CREATED": "Formulário criado com sucesso"
+      },
+      "ERRORS": {
+        "START_FAILED": "Não foi possível iniciar a conversa. Tente novamente.",
+        "SEND_FAILED": "Não foi possível enviar a mensagem. Tente novamente.",
+        "BUSY": "Aguarde o Assis terminar de responder.",
+        "CONNECTION": "A conexão com o Assis caiu. Recarregamos a conversa.",
+        "FINALIZE_FAILED": "Não foi possível criar o formulário. Tente novamente."
       }
     }
   },

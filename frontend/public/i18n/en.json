@@ -178,6 +178,69 @@
       "SUCCESS": {
         "QUEUED": "Processing submitted (session {{id}})"
       }
+    },
+    "ASSIS_OPTIONS": {
+      "TITLE": "Create with Assis",
+      "SUBTITLE": "Choose how you want to work with the AI assistant.",
+      "CHAT_TITLE": "Create by chatting",
+      "CHAT_DESCRIPTION": "Assis asks questions and builds the form with you, step by step. You review everything before saving.",
+      "CHAT_FEATURE_STEPS": "One question at a time, with a live preview",
+      "CHAT_FEATURE_VOICE": "Answer by typing or speaking",
+      "CHAT_FEATURE_FILE": "Attach an image or PDF and pick what to keep",
+      "CHAT_START": "Chat with Assis"
+    },
+    "ASSIS_CHAT": {
+      "TITLE": "Assis",
+      "UNTITLED": "Untitled form",
+      "LOADING": "Getting the conversation ready…",
+      "TYPING": "Assis is typing…",
+      "PLACEHOLDER": "Type your answer…",
+      "PLACEHOLDER_NAME": "Type or say the form name…",
+      "HINT": "Enter sends · Shift+Enter adds a line",
+      "SEND": "Send",
+      "ATTACH": "Attach image or PDF",
+      "RESTART": "Start over",
+      "NEW_CHAT": "New conversation",
+      "FINALIZE": "Create form",
+      "FINALIZED": "Form created.",
+      "QUICK": {
+        "REVIEW": "Review form",
+        "REVIEW_TEXT": "I think that's it. Can you review the form with me?"
+      },
+      "DRAFT": {
+        "TITLE": "Draft",
+        "TOGGLE": "Draft ({{count}})",
+        "CLOSE": "Close draft",
+        "EMPTY": "Questions show up here as you chat.",
+        "SECTION_EMPTY": "Section without questions (will be skipped).",
+        "EDIT": "Edit title",
+        "REMOVE": "Remove question",
+        "MISSING": "Before creating:"
+      },
+      "TYPES": {
+        "TEXTO": "Text",
+        "NUMERO": "Number",
+        "DATA": "Date",
+        "ESTIMULADA": "Single choice",
+        "MULTIPLA": "Multiple choice",
+        "COMPOSTA": "Composite"
+      },
+      "PENDING": {
+        "TITLE": "{{count}} item(s) found in {{file}}",
+        "ACCEPT": "Add ({{count}})",
+        "DISCARD": "Discard",
+        "FORM_NAME": "Form name: {{name}}"
+      },
+      "SUCCESS": {
+        "CREATED": "Form created successfully"
+      },
+      "ERRORS": {
+        "START_FAILED": "Could not start the conversation. Please try again.",
+        "SEND_FAILED": "Could not send the message. Please try again.",
+        "BUSY": "Wait for Assis to finish replying.",
+        "CONNECTION": "The connection to Assis dropped. The conversation was reloaded.",
+        "FINALIZE_FAILED": "Could not create the form. Please try again."
+      }
     }
   },
   "FORM_DETAIL": {

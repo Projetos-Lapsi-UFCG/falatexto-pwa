@@ -178,6 +178,69 @@
       "SUCCESS": {
         "QUEUED": "Procesamiento enviado (sesión {{id}})"
       }
+    },
+    "ASSIS_OPTIONS": {
+      "TITLE": "Crear con Assis",
+      "SUBTITLE": "Elige cómo prefieres trabajar con el asistente de IA.",
+      "CHAT_TITLE": "Crear conversando",
+      "CHAT_DESCRIPTION": "Assis hace preguntas y arma el formulario contigo, paso a paso. Revisas todo antes de guardar.",
+      "CHAT_FEATURE_STEPS": "Una pregunta a la vez, con vista previa en vivo",
+      "CHAT_FEATURE_VOICE": "Responde escribiendo o hablando",
+      "CHAT_FEATURE_FILE": "Adjunta una imagen o PDF y elige qué aprovechar",
+      "CHAT_START": "Conversar con Assis"
+    },
+    "ASSIS_CHAT": {
+      "TITLE": "Assis",
+      "UNTITLED": "Formulario sin nombre",
+      "LOADING": "Preparando la conversación…",
+      "TYPING": "Assis está escribiendo…",
+      "PLACEHOLDER": "Escribe tu respuesta…",
+      "PLACEHOLDER_NAME": "Escribe o di el nombre del formulario…",
+      "HINT": "Enter envía · Shift+Enter agrega una línea",
+      "SEND": "Enviar",
+      "ATTACH": "Adjuntar imagen o PDF",
+      "RESTART": "Reiniciar conversación",
+      "NEW_CHAT": "Nueva conversación",
+      "FINALIZE": "Crear formulario",
+      "FINALIZED": "Formulario creado.",
+      "QUICK": {
+        "REVIEW": "Revisar formulario",
+        "REVIEW_TEXT": "Creo que eso es todo. ¿Puedes revisar el formulario conmigo?"
+      },
+      "DRAFT": {
+        "TITLE": "Borrador",
+        "TOGGLE": "Borrador ({{count}})",
+        "CLOSE": "Cerrar borrador",
+        "EMPTY": "Las preguntas aparecen aquí mientras conversan.",
+        "SECTION_EMPTY": "Sección sin preguntas (se omitirá).",
+        "EDIT": "Editar título",
+        "REMOVE": "Eliminar pregunta",
+        "MISSING": "Antes de crear:"
+      },
+      "TYPES": {
+        "TEXTO": "Texto",
+        "NUMERO": "Número",
+        "DATA": "Fecha",
+        "ESTIMULADA": "Opción única",
+        "MULTIPLA": "Opción múltiple",
+        "COMPOSTA": "Compuesta"
+      },
+      "PENDING": {
+        "TITLE": "{{count}} elemento(s) encontrados en {{file}}",
+        "ACCEPT": "Agregar ({{count}})",
+        "DISCARD": "Descartar",
+        "FORM_NAME": "Nombre del formulario: {{name}}"
+      },
+      "SUCCESS": {
+        "CREATED": "Formulario creado con éxito"
+      },
+      "ERRORS": {
+        "START_FAILED": "No se pudo iniciar la conversación. Inténtalo de nuevo.",
+        "SEND_FAILED": "No se pudo enviar el mensaje. Inténtalo de nuevo.",
+        "BUSY": "Espera a que Assis termine de responder.",
+        "CONNECTION": "Se perdió la conexión con Assis. Recargamos la conversación.",
+        "FINALIZE_FAILED": "No se pudo crear el formulario. Inténtalo de nuevo."
+      }
     }
   },
   "FORM_DETAIL": {

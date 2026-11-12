@@ -1,0 +1,225 @@
+<div class="chat-page">
+  <!-- Cabeçalho -->
+  <header class="chat-header">
+    <button mat-button (click)="goBack()" class="back-btn">
+      <ng-icon name="lucideArrowLeft" size="16" />
+      {{ 'CREATE_FORM.BACK_TO_OPTIONS' | translate }}
+    </button>
+
+    <div class="chat-title-block">
+      <span class="assis-avatar" aria-hidden="true"><ng-icon name="lucideBot" size="20" /></span>
+      <div class="chat-title-text">
+        <h2 class="chat-title">{{ 'CREATE_FORM.ASSIS_CHAT.TITLE' | translate }}</h2>
+        <p class="chat-subtitle">{{ draft()?.form_name || ('CREATE_FORM.ASSIS_CHAT.UNTITLED' | translate) }}</p>
+      </div>
+    </div>
+
+    <div class="chat-header-actions">
+      <button
+        mat-stroked-button
+        type="button"
+        class="draft-toggle"
+        (click)="toggleDraftPanel()"
+        [attr.aria-expanded]="showDraftPanel()"
+        aria-controls="draft-panel"
+      >
+        <ng-icon name="lucideListChecks" size="16" />
+        {{ 'CREATE_FORM.ASSIS_CHAT.DRAFT.TOGGLE' | translate: { count: questionCount() } }}
+      </button>
+      <button
+        mat-icon-button
+        type="button"
+        (click)="restart()"
+        [disabled]="loading()"
+        [matTooltip]="'CREATE_FORM.ASSIS_CHAT.RESTART' | translate"
+        [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.RESTART' | translate"
+      >
+        <ng-icon name="lucideRotateCcw" size="18" />
+      </button>
+    </div>
+  </header>
+
+  <div class="chat-layout">
+    <!-- Conversa -->
+    <section class="chat-column" [attr.aria-busy]="sending()">
+      <div #messageList class="message-list" role="log" aria-live="polite">
+        @if (loading()) {
+          <div class="chat-loading">
+            <ng-icon name="lucideLoaderCircle" size="20" class="spin-icon" />
+            {{ 'CREATE_FORM.ASSIS_CHAT.LOADING' | translate }}
+          </div>
+        }
+
+        @for (message of messages(); track message.id) {
+          <div class="message-row" [class.from-user]="message.role === 'user'">
+            @if (message.role === 'assistant') {
+              <span class="assis-avatar small" aria-hidden="true"><ng-icon name="lucideBot" size="16" /></span>
+            }
+            <div class="bubble" [class.user-bubble]="message.role === 'user'">
+              @if (message.anexo) {
+                <span class="attachment-chip">
+                  <ng-icon name="lucideFileText" size="14" />
+                  {{ message.anexo.nome }}
+                </span>
+              }
+              @if (message.content) {
+                <p class="bubble-text">{{ message.content }}</p>
+              }
+            </div>
+          </div>
+
+          @if (pendingFor(message); as batch) {
+            <ng-container *ngTemplateOutlet="pendingCard; context: { $implicit: batch }" />
+          }
+        }
+
+        @for (batch of orphanPendentes(); track batch.id) {
+          <ng-container *ngTemplateOutlet="pendingCard; context: { $implicit: batch }" />
+        }
+
+        @if (turnActive()) {
+          @if (streamingText()) {
+            <div class="message-row">
+              <span class="assis-avatar small" aria-hidden="true"><ng-icon name="lucideBot" size="16" /></span>
+              <div class="bubble streaming">
+                <p class="bubble-text">{{ streamingText() }}<span class="caret" aria-hidden="true"></span></p>
+              </div>
+            </div>
+          } @else {
+            <div class="message-row">
+              <span class="assis-avatar small" aria-hidden="true"><ng-icon name="lucideBot" size="16" /></span>
+              <div class="bubble typing">
+                <span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="typing-label">{{ statusText() || ('CREATE_FORM.ASSIS_CHAT.TYPING' | translate) }}</span>
+              </div>
+            </div>
+          }
+        }
+      </div>
+
+      <!-- Ações rápidas -->
+      @if (stage() !== 'finalized' && !loading()) {
+        <div class="quick-actions">
+          @if (stage() === 'collecting' && questionCount() > 0) {
+            <button mat-stroked-button type="button" [disabled]="busy()"
+              (click)="askForReview()">
+              {{ 'CREATE_FORM.ASSIS_CHAT.QUICK.REVIEW' | translate }}
+            </button>
+          }
+          @if (canFinalize()) {
+            <button mat-raised-button color="primary" type="button" class="finalize-btn" (click)="finalize()"
+              [class.highlight]="stage() === 'reviewing'">
+              @if (finalizing()) {
+                <ng-icon name="lucideLoaderCircle" size="16" class="spin-icon" />
+              } @else {
+                <ng-icon name="lucideCheck" size="16" />
+              }
+              {{ 'CREATE_FORM.ASSIS_CHAT.FINALIZE' | translate }}
+            </button>
+          }
+        </div>
+      }
+
+      <!-- Composer -->
+      @if (stage() === 'finalized') {
+        <div class="finalized-banner">
+          <ng-icon name="lucideCheck" size="18" />
+          {{ 'CREATE_FORM.ASSIS_CHAT.FINALIZED' | translate }}
+          <button mat-button type="button" (click)="restart()">{{ 'CREATE_FORM.ASSIS_CHAT.NEW_CHAT' | translate }}</button>
+        </div>
+      } @else {
+        <form class="composer" (submit)="$event.preventDefault(); send()">
+          @if (selectedFile(); as file) {
+            <div class="composer-file">
+              <ng-icon name="lucideFileText" size="14" />
+              <span class="composer-file-name">{{ file.name }}</span>
+              <button mat-icon-button type="button" (click)="removeSelectedFile()"
+                [attr.aria-label]="'CREATE_FORM.VISION.FILE_REMOVE' | translate">
+                <ng-icon name="lucideX" size="14" />
+              </button>
+            </div>
+          }
+          @if (dictationPreview()) {
+            <p class="dictation-preview">{{ dictationPreview() }}</p>
+          }
+
+          <div class="composer-row">
+            <input #fileInput type="file" class="file-input-hidden" accept="application/pdf,image/*"
+              (change)="onFileSelected($event)" />
+            <button mat-icon-button type="button" (click)="fileInput.click()" [disabled]="busy()"
+              [matTooltip]="'CREATE_FORM.ASSIS_CHAT.ATTACH' | translate"
+              [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.ATTACH' | translate">
+              <ng-icon name="lucidePaperclip" size="18" />
+            </button>
+
+            <textarea
+              #composer
+              class="composer-input"
+              rows="1"
+              [value]="composerText()"
+              (input)="onComposerInput($event)"
+              (keydown)="onComposerKeydown($event)"
+              [placeholder]="(stage() === 'naming' ? 'CREATE_FORM.ASSIS_CHAT.PLACEHOLDER_NAME' : 'CREATE_FORM.ASSIS_CHAT.PLACEHOLDER') | translate"
+              [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.PLACEHOLDER' | translate"
+              [disabled]="loading()"
+            ></textarea>
+
+            <app-voice-input (partialText)="dictationPreview.set($event)" (textReceived)="appendDictation($event)" />
+
+            <button mat-icon-button type="submit" class="send-btn" [disabled]="!canSend()"
+              [matTooltip]="'CREATE_FORM.ASSIS_CHAT.SEND' | translate"
+              [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.SEND' | translate">
+              <ng-icon name="lucideSendHorizontal" size="18" />
+            </button>
+          </div>
+          <p class="composer-hint">{{ 'CREATE_FORM.ASSIS_CHAT.HINT' | translate }}</p>
+        </form>
+      }
+    </section>
+
+    <!-- Rascunho ao vivo (no celular vira uma folha inferior com fundo escurecido) -->
+    @if (showDraftPanel()) {
+      <div class="draft-backdrop" (click)="toggleDraftPanel()" aria-hidden="true"></div>
+    }
+    <app-assis-draft-panel
+      id="draft-panel"
+      [draft]="draft()"
+      [problemas]="problemas()"
+      [busy]="busy()"
+      [open]="showDraftPanel()"
+      [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.DRAFT.TITLE' | translate"
+      (renamed)="renameQuestion($event.question, $event.title)"
+      (removed)="removeQuestion($event)"
+      (closed)="toggleDraftPanel()"
+    />
+  </div>
+</div>
+
+<!-- Cartão de sugestões extraídas de um anexo -->
+<ng-template #pendingCard let-batch>
+  <div class="pending-card" role="group" [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.PENDING.TITLE' | translate">
+    <div class="pending-head">
+      <ng-icon name="lucideSparkles" size="16" />
+      <span>{{ 'CREATE_FORM.ASSIS_CHAT.PENDING.TITLE' | translate: { file: batch.origem, count: batch.ops.length } }}</span>
+    </div>
+    <ul class="pending-list">
+      @for (op of batch.ops; track $index) {
+        <li>
+          <mat-checkbox [checked]="isPendingChecked(batch, $index)" [disabled]="busy()"
+            (change)="togglePending(batch, $index, $event.checked)">
+            <span class="pending-item">{{ describeOp(op) }}</span>
+          </mat-checkbox>
+        </li>
+      }
+    </ul>
+    <div class="pending-actions">
+      <button mat-button type="button" [disabled]="busy()" (click)="resolvePending(batch, 'descartar')">
+        {{ 'CREATE_FORM.ASSIS_CHAT.PENDING.DISCARD' | translate }}
+      </button>
+      <button mat-raised-button color="primary" type="button" [disabled]="busy() || !checkedCount(batch)"
+        (click)="resolvePending(batch, 'aceitar')">
+        {{ 'CREATE_FORM.ASSIS_CHAT.PENDING.ACCEPT' | translate: { count: checkedCount(batch) } }}
+      </button>
+    </div>
+  </div>
+</ng-template>

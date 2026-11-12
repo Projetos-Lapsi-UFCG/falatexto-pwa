@@ -152,3 +152,10 @@ h1, h2, h3, h4, h5, h6 {
 span.mdc-button__label > ng-icon {
   transform: translateY(2px);
 }
+
+/* O Material força 24px em todo <svg> de mat-icon-button; o <ng-icon> (overflow:
+ * hidden) define o tamanho real, então o desenho era cortado embaixo. */
+.mat-mdc-icon-button ng-icon svg {
+  width: inherit;
+  height: inherit;
+}

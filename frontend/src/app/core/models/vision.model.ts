@@ -4,3 +4,10 @@ export interface VisionProcessarClinicaResponse {
   status: string;
   link_consulta: string;
 }
+
+/** Tipos de arquivo aceitos pela IA (imagem ou PDF), usados no upload e no chat do Assis. */
+export const ACCEPTED_VISION_FILE_TYPES = ['application/pdf', 'image/'];
+
+export function isAcceptedVisionFile(file: File): boolean {
+  return ACCEPTED_VISION_FILE_TYPES.some(type => file.type.startsWith(type));
+}

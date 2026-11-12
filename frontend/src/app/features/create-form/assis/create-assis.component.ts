@@ -5,14 +5,13 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideArrowLeft, lucidePaperclip, lucideFileX } from '@ng-icons/lucide';
+import { lucideArrowLeft, lucidePaperclip, lucideFileX, lucideFileScan, lucideMessagesSquare, lucideMic } from '@ng-icons/lucide';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { ToastrService } from 'ngx-toastr';
 import { VisionApiService } from '../../../core/services/vision-api.service';
+import { isAcceptedVisionFile } from '../../../core/models/vision.model';
 import { scaleIn, fadeIn } from '../../../shared/animations/fade.animation';
 import { VoiceInputComponent } from '../../../shared/components/voice-input/voice-input.component';
-
-const ACCEPTED_VISION_FILE_TYPES = ['application/pdf', 'image/'];
 
 @Component({
   selector: 'app-create-assis',
@@ -26,7 +25,9 @@ const ACCEPTED_VISION_FILE_TYPES = ['application/pdf', 'image/'];
     TranslateModule,
     VoiceInputComponent,
   ],
-  providers: [provideIcons({ lucideArrowLeft, lucidePaperclip, lucideFileX })],
+  providers: [
+    provideIcons({ lucideArrowLeft, lucidePaperclip, lucideFileX, lucideFileScan, lucideMessagesSquare, lucideMic }),
+  ],
   templateUrl: './create-assis.component.html',
   styleUrl: './create-assis.component.css',
   animations: [scaleIn, fadeIn],
@@ -46,10 +47,10 @@ export class CreateAssisComponent {
     nome: ['', [Validators.required, Validators.minLength(3)]],
   });
 
-  /** Ditado: acrescenta o texto transcrito ao nome (permite ditar em partes). */
   /** Texto provisório do ditado, exibido como dica sob o campo de nome. */
   namePreview = '';
 
+  /** Ditado: acrescenta o texto transcrito ao nome (permite ditar em partes). */
   appendToName(text: string): void {
     const control = this.visionForm.controls.nome;
     const current = control.value?.trim();
@@ -63,11 +64,16 @@ export class CreateAssisComponent {
     this.router.navigate(['/create']);
   }
 
+  /** Opção B: criação conversando com o Assis. */
+  openChat(): void {
+    this.router.navigate(['/create/assis/chat']);
+  }
+
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0] ?? null;
 
-    if (file && !ACCEPTED_VISION_FILE_TYPES.some(type => file.type.startsWith(type))) {
+    if (file && !isAcceptedVisionFile(file)) {
       this.toastr.error(this.translate.instant('CREATE_FORM.VISION.ERRORS.INVALID_FILE_TYPE'));
       input.value = '';
       return;
