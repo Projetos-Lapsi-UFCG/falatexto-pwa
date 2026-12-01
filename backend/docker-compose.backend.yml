@@ -1,22 +1,25 @@
-
 services:
   database:
     image: mongo:latest
     container_name: assis_mongo
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
-      - "127.0.0.1:27017:27017"
+      - "27017:27017"
     environment:
       MONGO_INITDB_DATABASE: assis_db
     volumes:
+      - ./scripts/init-replica-set.js:/docker-entrypoint-initdb.d/00-init-replica-set.js:ro
       - ./scripts/init-db.js:/docker-entrypoint-initdb.d/init-db.js:ro
       - mongo_data:/data/db
     networks:
       - falatexto-network
+    # Transações (usadas pelo soft delete) exigem replica set. Num volume novo, o
+    # init-replica-set.js o inicia antes do seed; num volume existente, o healthcheck.
+    # Os clientes usam directConnection=true (o membro é anunciado como localhost).
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]}) }; if (!db.hello().isWritablePrimary) quit(1)"]
       interval: 5s
-      timeout: 5s
+      timeout: 10s
       retries: 20
       start_period: 10s
 
@@ -29,33 +32,10 @@ services:
       database:
         condition: service_healthy
     environment:
-      MONGO_URI: mongodb://database:27017/?replicaSet=rs0
+      MONGO_URI: mongodb://database:27017/?directConnection=true
       MONGO_DB_NAME: assis_db
-      SOFT_DELETE_RETENTION_DAYS: ${SOFT_DELETE_RETENTION_DAYS:-90}
-      API_ACCESS_CODE: ${API_ACCESS_CODE:?Configure API_ACCESS_CODE no arquivo backend/.env}
-      VISION_ENGINE_URL: http://vision-engine:8001
-      VISION_API_SECRET_TOKEN: ${VISION_API_SECRET_TOKEN:?Configure VISION_API_SECRET_TOKEN no backend/.env}
     networks:
       - falatexto-network
-
-  vision-engine:
-    build:
-      context: ./vision-engine
-      dockerfile: Dockerfile
-    container_name: assis_vision_engine
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8001:8001"
-    depends_on:
-      database:
-        condition: service_healthy
-    environment:
-        MONGO_URI: mongodb://database:27017/?replicaSet=rs0
-        OLLAMA_HOST: http://ollama:11434
-        OLLAMA_MODEL: gemma2:9b
-        VISION_API_SECRET_TOKEN: ${VISION_API_SECRET_TOKEN:?Configure VISION_API_SECRET_TOKEN no backend/.env}
-    networks:
-        - falatexto-network
 
 volumes:
   mongo_data:

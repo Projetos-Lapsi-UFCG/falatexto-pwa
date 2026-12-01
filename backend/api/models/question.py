@@ -3,6 +3,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 
+from .soft_delete import SoftDeleteOut
 
 class QuestionType(str, Enum):
     ABERTA = "ABERTA"
@@ -198,7 +199,7 @@ class QuestionUpdate(QuestionBase):
     )
 
 
-class QuestionOut(BaseModel):
+class QuestionOut(SoftDeleteOut):
     """Representação completa de uma pergunta."""
 
     model_config = ConfigDict(populate_by_name=True)

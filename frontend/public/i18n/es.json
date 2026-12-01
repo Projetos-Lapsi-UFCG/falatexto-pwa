@@ -35,13 +35,12 @@
   "LOGIN": {
     "TITLE": "FalaTexto",
     "SUBTITLE": "Inicia sesión para continuar",
-    "USER_TYPE_LABEL": "Tipo de usuario",
+    "CHOOSE_ROLE": "¿Cómo deseas entrar?",
     "USER_TYPE_ADMIN": "Administrador",
     "USER_TYPE_GUEST": "Invitado",
     "PIN_LABEL": "Ingresa tu PIN de 4 dígitos",
     "SIGN_IN": "Iniciar sesión",
     "ERRORS": {
-      "SELECT_USER_TYPE": "Por favor, selecciona un tipo de usuario",
       "ENTER_PIN": "Por favor, ingresa un PIN de 4 dígitos",
       "INVALID_CREDENTIALS": "Credenciales inválidas"
     },
@@ -97,7 +96,8 @@
         "BIRTH_DATE": "Fecha de Nacimiento",
         "RECORD": "Historia Clínica",
         "ROOM": "Sala",
-        "DATE": "Fecha"
+        "DATE": "Fecha",
+        "RESPONSIBLE": "Responsable"
       }
     },
     "ERRORS": {
@@ -109,6 +109,15 @@
     "QUESTIONS_SUFFIX": "preguntas"
   },
   "CREATE_FORM": {
+    "BACK_TO_OPTIONS": "Volver",
+    "CHOOSER": {
+      "TITLE": "¿Cómo deseas crear el formulario?",
+      "SUBTITLE": "Elige entre crearlo con el asistente de IA o armarlo manualmente.",
+      "ASSIS_TITLE": "Crear con Assis",
+      "ASSIS_DESCRIPTION": "Envía un texto clínico o un archivo y deja que el asistente de IA haga el trabajo.",
+      "MANUAL_TITLE": "Creación Manual",
+      "MANUAL_DESCRIPTION": "Arma el formulario tú mismo, definiendo secciones y preguntas."
+    },
     "BACK": "Volver al Dashboard",
     "TITLE": "Crear Nuevo Formulario",
     "SUBTITLE": "Completa los detalles para agregar un nuevo formulario a tu biblioteca.",
@@ -123,9 +132,119 @@
     },
     "SUCCESS": {
       "CREATED": "Formulario creado con éxito"
+    },
+    "BUILDER": {
+      "TITLE": "Preguntas del formulario",
+      "SUBTITLE": "Arma las secciones y preguntas que aparecerán al completar el formulario.",
+      "ADD_SECTION": "+ Agregar sección",
+      "ADD_QUESTION": "+ Agregar pregunta",
+      "ADD_OPTION": "+ Agregar opción",
+      "REMOVE_SECTION": "Quitar sección",
+      "REMOVE_QUESTION": "Quitar pregunta",
+      "REMOVE_OPTION": "Quitar opción",
+      "SECTION_NAME_LABEL": "Nombre de la sección",
+      "SECTION_NAME_PLACEHOLDER": "ej.: Datos Preoperatorios",
+      "QUESTION_LABEL_LABEL": "Pregunta",
+      "QUESTION_LABEL_PLACEHOLDER": "ej.: ¿El paciente tiene alguna alergia?",
+      "QUESTION_TYPE_LABEL": "Tipo de respuesta",
+      "OPTION_LABEL": "Opción",
+      "TYPES": {
+        "TEXT": "Texto libre",
+        "DATE": "Fecha",
+        "NUMBER": "Número",
+        "BOOLEAN": "Sí / No",
+        "BOOLEAN_NA": "Sí / No / No aplica",
+        "RADIO_GROUP": "Opción única (opciones)",
+        "CHECKBOX_GROUP": "Casillas de verificación (opción múltiple)"
+      },
+      "ERRORS": {
+        "SECTION_NAME_REQUIRED": "Toda sección necesita un nombre (mín. 3 caracteres)",
+        "SECTION_EMPTY": "Agrega al menos una pregunta en cada sección, o quita la sección",
+        "QUESTION_LABEL_REQUIRED": "Toda pregunta necesita un texto (mín. 3 caracteres)",
+        "OPTION_REQUIRED": "Las preguntas de casillas necesitan al menos una opción completada"
+      }
+    },
+    "VISION": {
+      "TITLE": "Procesar con IA",
+      "SUBTITLE": "Ingresa el nombre del formulario y, opcionalmente, adjunta un archivo (imagen o PDF) para procesamiento automático.",
+      "FILE_LABEL": "Archivo (opcional)",
+      "FILE_ATTACH": "Adjuntar archivo",
+      "FILE_REMOVE": "Quitar archivo",
+      "SUBMIT": "Procesar",
+      "ERRORS": {
+        "INVALID_FILE_TYPE": "Archivo inválido. Envía una imagen o un PDF.",
+        "PROCESS_FAILED": "No se pudo procesar. Inténtalo de nuevo."
+      },
+      "SUCCESS": {
+        "QUEUED": "Procesamiento enviado (sesión {{id}})"
+      }
+    },
+    "ASSIS_OPTIONS": {
+      "TITLE": "Crear con Assis",
+      "SUBTITLE": "Elige cómo prefieres trabajar con el asistente de IA.",
+      "CHAT_TITLE": "Crear conversando",
+      "CHAT_DESCRIPTION": "Assis hace preguntas y arma el formulario contigo, paso a paso. Revisas todo antes de guardar.",
+      "CHAT_FEATURE_STEPS": "Una pregunta a la vez, con vista previa en vivo",
+      "CHAT_FEATURE_VOICE": "Responde escribiendo o hablando",
+      "CHAT_FEATURE_FILE": "Adjunta una imagen o PDF y elige qué aprovechar",
+      "CHAT_START": "Conversar con Assis"
+    },
+    "ASSIS_CHAT": {
+      "TITLE": "Assis",
+      "UNTITLED": "Formulario sin nombre",
+      "LOADING": "Preparando la conversación…",
+      "TYPING": "Assis está escribiendo…",
+      "PLACEHOLDER": "Escribe tu respuesta…",
+      "PLACEHOLDER_NAME": "Escribe o di el nombre del formulario…",
+      "HINT": "Enter envía · Shift+Enter agrega una línea",
+      "SEND": "Enviar",
+      "ATTACH": "Adjuntar imagen o PDF",
+      "RESTART": "Reiniciar conversación",
+      "NEW_CHAT": "Nueva conversación",
+      "FINALIZE": "Crear formulario",
+      "FINALIZED": "Formulario creado.",
+      "QUICK": {
+        "REVIEW": "Revisar formulario",
+        "REVIEW_TEXT": "Creo que eso es todo. ¿Puedes revisar el formulario conmigo?"
+      },
+      "DRAFT": {
+        "TITLE": "Borrador",
+        "TOGGLE": "Borrador ({{count}})",
+        "CLOSE": "Cerrar borrador",
+        "EMPTY": "Las preguntas aparecen aquí mientras conversan.",
+        "SECTION_EMPTY": "Sección sin preguntas (se omitirá).",
+        "EDIT": "Editar título",
+        "REMOVE": "Eliminar pregunta",
+        "MISSING": "Antes de crear:"
+      },
+      "TYPES": {
+        "TEXTO": "Texto",
+        "NUMERO": "Número",
+        "DATA": "Fecha",
+        "ESTIMULADA": "Opción única",
+        "MULTIPLA": "Opción múltiple",
+        "COMPOSTA": "Compuesta"
+      },
+      "PENDING": {
+        "TITLE": "{{count}} elemento(s) encontrados en {{file}}",
+        "ACCEPT": "Agregar ({{count}})",
+        "DISCARD": "Descartar",
+        "FORM_NAME": "Nombre del formulario: {{name}}"
+      },
+      "SUCCESS": {
+        "CREATED": "Formulario creado con éxito"
+      },
+      "ERRORS": {
+        "START_FAILED": "No se pudo iniciar la conversación. Inténtalo de nuevo.",
+        "SEND_FAILED": "No se pudo enviar el mensaje. Inténtalo de nuevo.",
+        "BUSY": "Espera a que Assis termine de responder.",
+        "CONNECTION": "Se perdió la conexión con Assis. Recargamos la conversación.",
+        "FINALIZE_FAILED": "No se pudo crear el formulario. Inténtalo de nuevo."
+      }
     }
   },
   "FORM_DETAIL": {
+    "AI_FILL_BTN": "Rellenar con IA",
     "BACK": "Dashboard",
     "SUBMISSIONS_BTN": "Formularios enviados",
     "LOADING": "Cargando formulario...",
@@ -140,7 +259,7 @@
     "LABEL_CREATED_AT": "Creado el",
     "LABEL_INPUT_METHOD": "Método de entrada",
     "FILL_CTA": "Llenar este formulario",
-    "FILL_CTA_HINT": "Se solicitará el nombre del paciente.",
+    "FILL_CTA_HINT": "Vas a completar las preguntas de este formulario.",
     "DELETE_BTN": "Eliminar formulario",
     "DELETE_CONFIRM": "¿Estás seguro de que deseas eliminar el formulario \"{{name}}\"? Esta acción no se puede deshacer.",
     "DELETE_SUCCESS": "Formulario eliminado con éxito.",
@@ -159,6 +278,17 @@
     "CONFIRM": "Confirmar",
     "SUCCESS": {
       "STARTED": "Formulario iniciado con éxito"
+    }
+  },
+  "DICTATION": {
+    "START": "Dictar",
+    "CONNECTING": "Conectando...",
+    "STOP": "Detener y transcribir",
+    "PROCESSING": "Transcribiendo...",
+    "ERRORS": {
+      "MIC_DENIED": "Permiso de micrófono denegado o no compatible.",
+      "TRANSCRIPTION_FAILED": "No se pudo transcribir el audio. Inténtalo de nuevo.",
+      "NO_SPEECH": "No se detectó voz. Inténtalo de nuevo."
     }
   }
 }

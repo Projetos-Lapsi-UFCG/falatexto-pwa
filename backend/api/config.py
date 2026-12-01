@@ -8,4 +8,5 @@ VISION_API_SECRET_TOKEN = os.getenv("VISION_API_SECRET_TOKEN", "0000")
 
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")
 
-SOFT_DELETE_RETENTION_DAYS = int(os.getenv("SOFT_DELETE_RETENTION_DAYS","90"))
+# Prazo, em dias, para restaurar um item excluído logicamente.
+SOFT_DELETE_RETENTION_DAYS = int(os.getenv("SOFT_DELETE_RETENTION_DAYS", "90"))

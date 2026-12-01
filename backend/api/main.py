@@ -1,11 +1,11 @@
-from fastapi import FastAPI, Depends
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGINS
-from .routers import forms, sections, questions, submissions, vision
-
 from .database import criar_indices
-from .security import validar_codigo_api
+from .routers import assis_chat, forms, sections, questions, submissions, vision
 
 DESCRIPTION = """
 API do **Fala-Texto**, sistema de documentação clínica.
@@ -46,9 +46,20 @@ tags_metadata = [
         "name": "vision",
         "description": "Integração com o Vision Engine para extração de dados clínicos via LLM.",
     },
+    {
+        "name": "assis-chat",
+        "description": "Criação de formulários conversando com o Assis (LLM com humano no circuito).",
+    },
 ]
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    criar_indices()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Fala-Texto API",
     description=DESCRIPTION,
     version="1.0.0",
@@ -68,36 +79,13 @@ app.add_middleware(
 
 API_V1_PREFIX = "/api/v1"
 
-app.include_router(
-    forms.router,
-    prefix=API_V1_PREFIX,
-    dependencies=[Depends(validar_codigo_api)]
-)
-
-app.include_router(
-    sections.router,
-    prefix=API_V1_PREFIX,
-    dependencies=[Depends(validar_codigo_api)]
-)
-
-app.include_router(
-    questions.router,
-    prefix=API_V1_PREFIX,
-    dependencies=[Depends(validar_codigo_api)]
-)
-
-app.include_router(
-    submissions.router,
-    prefix=API_V1_PREFIX,
-    dependencies=[Depends(validar_codigo_api)]
-)
-
-# Mantém a autenticação própria do Vision Engine
+app.include_router(forms.router, prefix=API_V1_PREFIX)
+app.include_router(sections.router, prefix=API_V1_PREFIX)
+app.include_router(questions.router, prefix=API_V1_PREFIX)
+app.include_router(submissions.router, prefix=API_V1_PREFIX)
 app.include_router(vision.router, prefix=API_V1_PREFIX)
+app.include_router(assis_chat.router, prefix=API_V1_PREFIX)
 
-@app.on_event("startup")
-def startup():
-    criar_indices()
 
 @app.get("/", tags=["health"], summary="Verifica se a API está no ar")
 def health():

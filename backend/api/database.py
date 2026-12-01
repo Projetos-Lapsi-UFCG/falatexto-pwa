@@ -1,51 +1,19 @@
 from pymongo import MongoClient
-
 from .config import MONGO_URI, MONGO_DB_NAME
 
 client = MongoClient(MONGO_URI)
-
 db = client[MONGO_DB_NAME]
 
 
 def criar_indices():
-    """
-    Cria os índices necessários para o soft delete.
+    """Cria os índices usados pelo soft delete (idempotente)."""
+    db.forms.create_index([("deletedAt", 1)], name="forms_deletedAt")
+    db.submissions.create_index([("deletedAt", 1)], name="submissions_deletedAt")
+    db.submissions.create_index([("formId", 1)], name="submissions_formId")
 
-    O índice TTL remove automaticamente documentos quando
-    o campo purgeAt atingir a data/hora atual.
-    """
-
-    #db.forms.create_index(
-    #    [("purgeAt", 1)],
-    #    expireAfterSeconds=0,
-    #    name="forms_purgeAt_ttl",
-    #)
-
+    # Submissões excluídas são apagadas de vez pelo MongoDB quando purgeAt passa
+    # (o monitor de TTL roda a cada ~60 s). Formulários, seções e perguntas não
+    # têm TTL de propósito: submissões antigas continuam apontando para eles.
     db.submissions.create_index(
-        [("purgeAt", 1)],
-        expireAfterSeconds=0,
-        name="submissions_purgeAt_ttl",
-    )
-
-    db.forms.create_index(
-        [("deletedAt", 1)],
-        name="forms_deletedAt",
-    )
-
-    db.submissions.create_index(
-        [("deletedAt", 1)],
-        name="submissions_deletedAt",
-    )
-
-    db.submissions.create_index(
-        [("formId", 1)],
-        name="submissions_formId",
-    )
-    db.submissions.create_index(
-        [("visionSessionId", 1)],
-        unique=True,
-        partialFilterExpression={
-            "visionSessionId": {"$type": "string"}
-        },
-        name="uniq_vision_session_id",
+        [("purgeAt", 1)], expireAfterSeconds=0, name="submissions_purgeAt_ttl"
     )

@@ -3,20 +3,25 @@ services:
     image: mongo:latest
     container_name: assis_mongo
     restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "27017:27017"
     environment:
       MONGO_INITDB_DATABASE: assis_db
     volumes:
+      - ./backend/scripts/init-replica-set.js:/docker-entrypoint-initdb.d/00-init-replica-set.js:ro
       - ./backend/scripts/init-db.js:/docker-entrypoint-initdb.d/init-db.js:ro
       - mongo_data:/data/db
     networks:
       - falatexto-network
+    # Transações (usadas pelo soft delete) exigem replica set. Num volume novo, o
+    # init-replica-set.js o inicia antes do seed; num volume existente, o healthcheck.
+    # Os clientes usam directConnection=true (o membro é anunciado como localhost).
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "printjson(db.adminCommand({ping:1}))"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]}) }; if (!db.hello().isWritablePrimary) quit(1)"]
       interval: 5s
-      timeout: 5s
-      retries: 5
+      timeout: 10s
+      retries: 20
       start_period: 10s
 
   ollama:
@@ -40,13 +45,20 @@ services:
     ports:
       - "8001:8001"
     depends_on:
-      - database
-      - ollama
+      database:
+        condition: service_healthy
+      ollama:
+        condition: service_started
     environment:
-      MONGO_URI: mongodb://database:27017
+      MONGO_URI: mongodb://database:27017/?directConnection=true
       OLLAMA_HOST: http://ollama:11434
-      OLLAMA_MODEL: gemma2:9b
+      OLLAMA_MODEL: qwen2.5vl:7b
       VISION_API_SECRET_TOKEN: "0000"
+      WHISPER_MODEL: small
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE_TYPE: int8
+    volumes:
+      - whisper_cache:/root/.cache/huggingface
     networks:
       - falatexto-network
 
@@ -59,11 +71,14 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      - database
-      - vision-engine
-      - ollama
+      database:
+        condition: service_healthy
+      vision-engine:
+        condition: service_started
+      ollama:
+        condition: service_started
     environment:
-      MONGO_URI: mongodb://database:27017
+      MONGO_URI: mongodb://database:27017/?directConnection=true
       MONGO_DB_NAME: assis_db
       OLLAMA_HOST: http://ollama:11434
       OLLAMA_MODEL: llama3.1:8b
@@ -97,6 +112,7 @@ services:
     depends_on:
       - frontend
       - api
+      - vision-engine
     networks:
       - falatexto-network
 
@@ -104,6 +120,7 @@ volumes:
   mongo_data:
   proxy_logs:
   ollama_data:
+  whisper_cache:
 
 networks:
   falatexto-network:

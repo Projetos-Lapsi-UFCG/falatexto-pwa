@@ -1,0 +1,76 @@
+<div class="draft-header">
+  <div>
+    <h3 class="draft-title">{{ 'CREATE_FORM.ASSIS_CHAT.DRAFT.TITLE' | translate }}</h3>
+    <p class="draft-form-name">{{ draft()?.form_name || ('CREATE_FORM.ASSIS_CHAT.UNTITLED' | translate) }}</p>
+  </div>
+  <button mat-icon-button type="button" class="draft-close" (click)="closed.emit()"
+    [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.DRAFT.CLOSE' | translate">
+    <ng-icon name="lucideX" size="18" />
+  </button>
+</div>
+
+@if (draft(); as d) {
+  @if (!d.sections.length) {
+    <p class="draft-empty">
+      <ng-icon name="lucideSparkles" size="16" />
+      {{ 'CREATE_FORM.ASSIS_CHAT.DRAFT.EMPTY' | translate }}
+    </p>
+  }
+  @for (section of d.sections; track section.id) {
+    <div class="draft-section">
+      <h4 class="draft-section-title">{{ section.title }}</h4>
+      @for (q of topLevelQuestions(section); track q.id) {
+        <div class="draft-question">
+          @if (editingQuestionId() === q.id) {
+            <input #titleInput class="draft-title-input" [value]="q.title"
+              (keydown.enter)="saveTitle(q, titleInput.value)" (keydown.escape)="cancelEditing()"
+              (blur)="saveTitle(q, titleInput.value)"
+              [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.DRAFT.EDIT' | translate" />
+          } @else {
+            <div class="draft-question-head">
+              <span class="draft-question-title">{{ q.title }}</span>
+              <span class="draft-question-actions">
+                <button type="button" class="icon-action" (click)="startEditing(q)" [disabled]="busy()"
+                  [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.DRAFT.EDIT' | translate">
+                  <ng-icon name="lucidePencil" size="14" />
+                </button>
+                <button type="button" class="icon-action danger" (click)="removed.emit(q)" [disabled]="busy()"
+                  [attr.aria-label]="'CREATE_FORM.ASSIS_CHAT.DRAFT.REMOVE' | translate">
+                  <ng-icon name="lucideTrash2" size="14" />
+                </button>
+              </span>
+            </div>
+          }
+          <span class="type-chip">{{ typeLabelKey(q) | translate }}</span>
+          @if (q.options.length) {
+            <ul class="draft-options">
+              @for (o of q.options; track o.value) {
+                <li>{{ o.label }}</li>
+              }
+            </ul>
+          }
+          @if (q.compositeFields.length) {
+            <ul class="draft-children">
+              @for (child of children(q); track child.id) {
+                <li>{{ child.title }} <span class="muted">· {{ typeLabelKey(child) | translate }}</span></li>
+              }
+            </ul>
+          }
+        </div>
+      } @empty {
+        <p class="draft-empty small">{{ 'CREATE_FORM.ASSIS_CHAT.DRAFT.SECTION_EMPTY' | translate }}</p>
+      }
+    </div>
+  }
+
+  @if (problemas().length && d.sections.length) {
+    <div class="draft-problems">
+      <strong>{{ 'CREATE_FORM.ASSIS_CHAT.DRAFT.MISSING' | translate }}</strong>
+      <ul>
+        @for (p of problemas(); track p) {
+          <li>{{ p }}</li>
+        }
+      </ul>
+    </div>
+  }
+}

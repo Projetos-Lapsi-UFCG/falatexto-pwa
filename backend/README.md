@@ -29,31 +29,27 @@ docker compose -f backend/docker-compose.backend.yml down
 
 ## Soft Delete
 
-Formulários e submissões utilizam exclusão lógica (*soft delete*).
+Formulários, seções, perguntas e submissões usam exclusão lógica: o `DELETE` não apaga o documento, apenas o marca com
 
-Ao excluir um registro, ele não é removido imediatamente do MongoDB. Os seguintes campos são utilizados:
-
-- `deletedAt`: instante da exclusão, em UTC.
-- `purgeAt`: instante a partir do qual a remoção definitiva é permitida.
+- `deletedAt`: instante da exclusão (UTC);
+- `purgeAt`: fim do prazo de restauração (`deletedAt` + `SOFT_DELETE_RETENTION_DAYS`, padrão **90 dias**);
 - `updatedAt`: instante da última alteração.
 
-A retenção padrão é de **90 dias** e pode ser configurada pela variável de ambiente:
+Itens excluídos somem das listagens e buscas. `GET /forms` e `GET /submissions` aceitam `include_deleted=true` para listá-los. Itens excluídos não podem ser editados nem receber filhos; restaure-os antes. O `DELETE` é idempotente.
 
-`SOFT_DELETE_RETENTION_DAYS=90`
+**Cascata.** Excluir um formulário exclui, na mesma transação, suas seções, subseções e perguntas (inclusive subcampos de perguntas COMPOSTA). Esses itens recebem `deletedByCascade` com o id do formulário. A cascata é recusada (409) se algum item também for referenciado por outro formulário. As submissões do formulário **não** são excluídas, mas novas submissões para ele são recusadas.
 
-Por exemplo, para utilizar uma retenção de 30 dias:
+**Restauração.** `POST /{forms|sections|questions|submissions}/{id}/restore`, enquanto `purgeAt` não passou.
 
-`SOFT_DELETE_RETENTION_DAYS=30`
+- Restaurar um formulário traz de volta só o que a cascata dele excluiu; itens excluídos individualmente antes continuam excluídos.
+- Seções e perguntas excluídas pela cascata só voltam pela restauração do formulário.
+- Uma seção ou pergunta só pode ser restaurada se o item pai estiver ativo.
 
-Registros excluídos não aparecem nas consultas normais. As rotas de listagem de formulários e submissões aceitam o parâmetro opcional `include_deleted=true` para consultar registros excluídos.
+**Remoção definitiva.** Submissões excluídas são apagadas pelo MongoDB após `purgeAt` (índice TTL, com atraso de até ~60 s). Formulários, seções e perguntas excluídos **não** são apagados: `purgeAt` só limita a restauração, e submissões antigas continuam podendo consultar a estrutura do formulário.
 
-Formulários e submissões podem ser restaurados enquanto estiverem dentro do período de retenção.
+**Requisito: replica set.** Transações exigem MongoDB em replica set. Os `docker-compose` sobem o Mongo com `--replSet rs0` como replica set de um membro: num volume novo, `scripts/init-replica-set.js` o inicia antes do seed; num volume existente, o healthcheck faz isso na primeira subida (os dados são preservados). Todos os clientes conectam com `directConnection=true`, inclusive fora do Docker: `MONGO_URI=mongodb://localhost:27017/?directConnection=true`.
 
-A remoção definitiva após `purgeAt` é realizada por índices TTL do MongoDB. O mecanismo TTL possui granularidade aproximada de 60 segundos, portanto a remoção não ocorre necessariamente exatamente no instante de `purgeAt`.
-
-A exclusão de um formulário não exclui automaticamente suas seções, perguntas ou submissões relacionadas.
-
-> A API atualmente não possui autenticação ou autorização. A proteção das operações administrativas continua sendo responsabilidade do frontend.
+---
 
 ## Desenvolvimento local (hot-reload)
 

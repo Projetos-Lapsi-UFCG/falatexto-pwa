@@ -1,25 +1,24 @@
 import os
 import uuid
-import base64
 import json
 import re
 from typing import Any, Dict, List, Literal, Optional
 from datetime import datetime, timedelta
 
-from pypdf import PdfReader
-import ollama
 from json_repair import repair_json
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, BackgroundTasks, Depends, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError, field_validator, ConfigDict
 import uvicorn
-from pymongo import MongoClient
 
-from form_persistence import (
-    construir_documentos_vision,
-    persistir_documentos_vision,
-)
+import transcription
+import assis_chat
+from anexos import preparar_anexo
+from form_persistence import persistir_formulario
+from recursos import client, MODELO, db
+from transcription_stream import stream_app
 
 # ==============================================================================
 # INICIALIZAÇÃO DA APLICAÇÃO E SEGURANÇA
@@ -34,10 +33,6 @@ app = FastAPI(
 )
 
 def validar_token_bearer(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
-    """
-    Validação estrita do token secreto.
-    Lança HTTP 401 caso o token enviado seja incorreto ou ausente.
-    """
     if not credentials or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -52,10 +47,7 @@ def validar_token_bearer(credentials: Optional[HTTPAuthorizationCredentials] = D
         )
     return credentials.credentials
 
-# Tabela em memória para rastreamento do estado das requisições assíncronas
 fila_de_sessoes: Dict[str, Any] = {}
-
-# Janela de retenção máxima dos dados na memória (TTL de 7 dias)
 DIAS_EXPIRACAO_SESSAO = 7
 
 
@@ -83,57 +75,54 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
-client = ollama.Client(host=OLLAMA_HOST)
-
-MODELO = os.getenv("OLLAMA_MODEL", "llama3.2-vision")
-
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://database:27017")
-mongo_client = MongoClient(MONGO_URI)
-db = mongo_client["assis_db"]
+# ==============================================================================
+# HELPERS DE PROCESSAMENTO DE IMAGEM E EXTRAÇÃO DE JSON
+# ==============================================================================
+def extrair_bloco_json(texto: str) -> str:
+    """Extrai estritamente o objeto JSON entre a primeira '{' e a última '}', ignorando markdown ou sujeiras ao redor."""
+    match = re.search(r'\{.*\}', texto, re.DOTALL)
+    if match:
+        return match.group(0)
+    return texto.strip()
 
 
 # ==============================================================================
-# SCHEMAS PYDANTIC DE VALIDAÇÃO DOS DADOS
+# SCHEMAS PYDANTIC ADAPTADOS AO SCHEMA DA API
 # ==============================================================================
-
 class CampoDinamico(BaseModel):
-    campo_id: str = Field(
-        description="Identificador interno do campo"
+    campo_id: str = Field(default_factory=lambda: f"campo_{uuid.uuid4().hex[:8]}", description="Identificador único")
+    title: str = Field(default="Pergunta sem título", description="Título exigido pelo PWA/API")
+    label: str = Field(default="Pergunta sem título", description="Compatibilidade legado")
+    valor: Any = Field(None, description="Conteúdo extraído")
+    type: Literal["ABERTA", "ESTIMULADA", "MULTIPLA", "COMPOSTA"] = Field(
+        default="ABERTA",
+        description="Tipo estrito do componente de formulário"
     )
+    tipo_componente: str = Field(default="aberta")
+    required: bool = Field(default=False)
+    placeholder: str = Field(default="")
+    options: List[Dict[str, Any]] = Field(default_factory=list)
+    parentItem: Optional[str] = Field(default="")
+    compositeFields: List[Any] = Field(default_factory=list)
 
-    # Identificador presente no JSON produzido pela IA
-    id: Optional[str] = None
-
-    title: str = "Pergunta sem título"
-    label: str = "Pergunta sem título"
-    valor: Any = None
-
-    type: Literal[
-        "ABERTA",
-        "ESTIMULADA",
-        "MULTIPLA",
-        "COMPOSTA",
-    ] = "ABERTA"
-
-    tipo_componente: str = "aberta"
-    required: bool = False
-    placeholder: str = ""
-    inputFormat: str = "texto"
-
-    options: list[dict[str, Any]] = Field(
-        default_factory=list
-    )
-
-    parentItem: Optional[str] = ""
-    compositeFields: list[Any] = Field(
-        default_factory=list
-    )
-
+    @field_validator("type", mode="before")
+    @classmethod
+    def padronizar_tipo(cls, v):
+        if isinstance(v, str):
+            v_lower = v.lower().strip()
+            if v_lower in ["checkbox", "multipla", "multiple"]:
+                return "MULTIPLA"
+            elif v_lower in ["radio", "select", "estimulada", "single"]:
+                return "ESTIMULADA"
+            elif v_lower in ["composta", "composite"]:
+                return "COMPOSTA"
+            elif v_lower in ["aberta", "texto", "numero", "data", "textarea", "text", "number", "date"]:
+                return "ABERTA"
+        return "ABERTA"
 
 class SecaoDinamica(BaseModel):
-    titulo_secao: str = Field(description="Título do agrupamento de campos")
-    campos: List[CampoDinamico] = Field(description="Lista de campos extraídos pertencentes à seção")
+    titulo_secao: str = Field(default="Geral", description="Título do agrupamento de campos")
+    campos: List[CampoDinamico] = Field(description="Lista de campos pertencentes à seção")
 
     @field_validator("campos", mode="before")
     @classmethod
@@ -143,10 +132,10 @@ class SecaoDinamica(BaseModel):
         return v
 
 class ProntuarioUniversal(BaseModel):
-    tipo_documento: str = Field(description="Classificação do documento médico")
+    tipo_documento: str = Field(default="Formulário de Atendimento", description="Classificação do documento médico")
     secoes: List[SecaoDinamica] = Field(description="Coleção de seções estruturadas")
     resumo_narrativo: Optional[str] = Field(default="", description="Síntese clínica legível")
-    criado_em: datetime = Field(default_factory=datetime.utcnow, description="Data de inserção da extração")
+    criado_em: datetime = Field(default_factory=datetime.utcnow, description="Data de inserção")
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -158,124 +147,123 @@ class ProntuarioUniversal(BaseModel):
 # SANITIZAÇÃO E NORMALIZAÇÃO DE RESPOSTAS DA LLM
 # ==============================================================================
 def sanitizar_dicionario_recursivo(dado: Any) -> Any:
-    if isinstance(dado, dict):
-        novo_dict = {}
-        for k, v in dado.items():
-            chave_limpa = k.strip().rstrip(":").strip() if isinstance(k, str) else k
-            
-            if chave_limpa == "campos" and isinstance(v, list):
-                campos_limpos = []
-                for idx, item in enumerate(v):
-                    if isinstance(item, dict):
-                        item_sanitizado = sanitizar_dicionario_recursivo(item)
-                        
-                        valor_bruto = item_sanitizado.get("valor")
-                        if isinstance(valor_bruto, dict):
-                            item_sanitizado["valor"] = next(iter(valor_bruto.values()), None) if valor_bruto else None
+    if isinstance(dado, list):
+        dado = {
+            "tipo_documento": "Formulário de Atendimento",
+            "secoes": [
+                {
+                    "titulo_secao": "Geral",
+                    "campos": dado
+                }
+            ]
+        }
 
-                        # 1. Preservar o ID original da pergunta
-                        id_original = (
-                            item_sanitizado.get("campo_id")
-                            or item_sanitizado.get("id")
-                        )
+    if isinstance(dado, dict) and ("secoes" not in dado or not isinstance(dado.get("secoes"), list)):
+        campos_fallback = []
+        if "campos" in dado and isinstance(dado["campos"], list):
+            campos_fallback = dado["campos"]
+        elif "questions" in dado and isinstance(dado["questions"], list):
+            campos_fallback = dado["questions"]
+        else:
+            for idx, (k, v) in enumerate(dado.items()):
+                if k in ["tipo_documento", "resumo_narrativo", "criado_em"]:
+                    continue
+                titulo_limpo = re.sub(r'^[¿\?\s]+', '', str(k)).strip()
+                campos_fallback.append({
+                    "campo_id": f"q_{idx + 1}",
+                    "title": titulo_limpo,
+                    "label": titulo_limpo,
+                    "type": "ABERTA",
+                    "tipo_componente": "aberta",
+                    "valor": v,
+                    "required": False,
+                    "placeholder": "",
+                    "options": [],
+                    "parentItem": "",
+                    "compositeFields": []
+                })
+        
+        dado = {
+            "tipo_documento": dado.get("tipo_documento") if isinstance(dado, dict) else "Formulário de Atendimento",
+            "secoes": [
+                {
+                    "titulo_secao": "Geral",
+                    "campos": campos_fallback
+                }
+            ],
+            "resumo_narrativo": dado.get("resumo_narrativo", "") if isinstance(dado, dict) else ""
+        }
 
-                        if id_original:
-                            item_sanitizado["campo_id"] = str(id_original).strip()
-                        else:
-                            referencia = str(
-                                item_sanitizado.get("title")
-                                or item_sanitizado.get("label")
-                                or f"campo_{idx}"
-                            ).strip()
+    def _limpar_recursivo(item: Any) -> Any:
+        if isinstance(item, dict):
+            novo_dict = {}
+            for k, v in item.items():
+                chave_limpa = k.strip().rstrip(":").strip() if isinstance(k, str) else k
+                
+                if chave_limpa in ["campos", "questions"] and isinstance(v, list):
+                    campos_limpos = []
+                    for idx, campo in enumerate(v):
+                        if isinstance(campo, dict):
+                            campo_sanitizado = _limpar_recursivo(campo)
+                            
+                            if "campo_id" not in campo_sanitizado or not campo_sanitizado["campo_id"]:
+                                label_ref = str(campo_sanitizado.get("title") or campo_sanitizado.get("label") or "").strip()
+                                campo_sanitizado["campo_id"] = re.sub(r'[^a-zA-Z0-9_]', '', label_ref.lower().replace(" ", "_")) or f"campo_{idx}"
 
-                            item_sanitizado["campo_id"] = (
-                                re.sub(
-                                    r"[^a-zA-Z0-9_]",
-                                    "",
-                                    referencia.lower().replace(" ", "_")
-                                )
-                                or f"campo_{idx}"
-                            )
+                            raw_titulo = campo_sanitizado.get("title") or campo_sanitizado.get("label") or f"Pergunta {idx + 1}"
+                            titulo_limpo = re.sub(r'^[¿\?\s]+', '', str(raw_titulo)).strip()
+                            campo_sanitizado["title"] = titulo_limpo
+                            campo_sanitizado["label"] = titulo_limpo
 
-                        # 2. Padronizar titulo e label
-                        titulo = str(
-                            item_sanitizado.get("title")
-                            or item_sanitizado.get("label")
-                            or item_sanitizado["campo_id"]
-                        ).strip()
+                            tipo_raw = str(campo_sanitizado.get("type") or campo_sanitizado.get("tipo_componente") or "").lower().strip()
+                            if tipo_raw in ["checkbox", "multipla", "multiple"]:
+                                tipo_enum = "MULTIPLA"
+                            elif tipo_raw in ["radio", "select", "estimulada", "single"]:
+                                tipo_enum = "ESTIMULADA"
+                            elif tipo_raw in ["composta", "composite"]:
+                                tipo_enum = "COMPOSTA"
+                            else:
+                                tipo_enum = "ABERTA"
+                            
+                            campo_sanitizado["type"] = tipo_enum
+                            campo_sanitizado["tipo_componente"] = tipo_enum.lower()
 
-                        item_sanitizado["title"] = titulo
-                        item_sanitizado["label"] = titulo
+                            campo_sanitizado["parentItem"] = campo_sanitizado.get("parentItem") or ""
+                            campo_sanitizado["compositeFields"] = campo_sanitizado.get("compositeFields", [])
+                            campo_sanitizado["placeholder"] = campo_sanitizado.get("placeholder", "")
+                            campo_sanitizado["required"] = bool(campo_sanitizado.get("required", False))
 
-                        # 3. Normalizar o tipo da pergunta
-                        tipo_original = str(
-                            item_sanitizado.get("type")
-                            or item_sanitizado.get("tipo_componente")
-                            or "ABERTA"
-                        ).strip().upper()
+                            opts_raw = campo_sanitizado.get("options", [])
+                            opts_normalizadas = []
+                            if isinstance(opts_raw, list):
+                                for o_idx, opt in enumerate(opts_raw):
+                                    if isinstance(opt, str):
+                                        opt_limpo = re.sub(r'^[¿\?\s]+', '', opt).strip()
+                                        opts_normalizadas.append({
+                                            "id": f"opt_{o_idx + 1}",
+                                            "label": opt_limpo,
+                                            "text": opt_limpo,
+                                            "value": opt_limpo
+                                        })
+                                    elif isinstance(opt, dict):
+                                        opt_label = re.sub(r'^[¿\?\s]+', '', str(opt.get("label", ""))).strip()
+                                        opt["label"] = opt_label
+                                        opt["value"] = opt.get("value", opt_label)
+                                        opts_normalizadas.append(opt)
+                            campo_sanitizado["options"] = opts_normalizadas
 
-                        tipos_equivalentes = {
-                            "TEXTO": "ABERTA",
-                            "TEXT": "ABERTA",
-                            "TEXTAREA": "ABERTA",
-                            "NUMERO": "ABERTA",
-                            "NUMBER": "ABERTA",
-                            "DATA": "ABERTA",
-                            "DATE": "ABERTA",
-                            "CHECKBOX": "MULTIPLA",
-                            "MULTIPLE": "MULTIPLA",
-                            "RADIO": "ESTIMULADA",
-                            "SELECT": "ESTIMULADA",
-                            "SINGLE": "ESTIMULADA",
-                            "COMPOSITE": "COMPOSTA",
-                        }
+                            campos_limpos.append(campo_sanitizado)
+                    novo_dict["campos"] = campos_limpos
+                else:
+                    novo_dict[chave_limpa] = _limpar_recursivo(v)
+            return novo_dict
 
-                        tipo_normalizado = tipos_equivalentes.get(
-                            tipo_original, tipo_original
-                        )
+        elif isinstance(item, list):
+            return [_limpar_recursivo(i) for i in item]
 
-                        tipos_validos = {
-                            "ABERTA",
-                            "ESTIMULADA",
-                            "MULTIPLA",
-                            "COMPOSTA",
-                        }
+        return item
 
-                        if tipo_normalizado not in tipos_validos:
-                            raise ValueError(
-                                f"Tipo de pergunta desconhecido: {tipo_original}"
-                            )
-
-                        item_sanitizado["type"] = tipo_normalizado
-                        item_sanitizado["tipo_componente"] = (
-                            tipo_normalizado.lower()
-                        )
-
-                        # 4. Preencher atributos opcionais
-                        item_sanitizado.setdefault("required", False)
-                        item_sanitizado.setdefault("placeholder", "")
-                        item_sanitizado.setdefault("inputFormat", "texto")
-                        item_sanitizado.setdefault("options", [])
-                        item_sanitizado.setdefault("parentItem", "")
-                        item_sanitizado.setdefault("compositeFields", [])
-
-
-                        campos_limpos.append(item_sanitizado)
-                novo_dict[chave_limpa] = campos_limpos
-            else:
-                novo_dict[chave_limpa] = sanitizar_dicionario_recursivo(v)
-        return novo_dict
-
-    elif isinstance(dado, list):
-        itens_filtrados = []
-        for item in dado:
-            if isinstance(item, (dict, list)):
-                itens_filtrados.append(sanitizar_dicionario_recursivo(item))
-            elif isinstance(item, (str, int, float, bool)) or item is None:
-                itens_filtrados.append(item)
-        return itens_filtrados
-
-    return dado
+    return _limpar_recursivo(dado)
 
 
 # ==============================================================================
@@ -287,69 +275,155 @@ def processar_llm_em_segundo_plano(
     conteudo_arquivo: bytes = None, 
     nome_arquivo: str = None
 ):
-    prompt_sistema = """You are an expert Medical Vision AI engine. Your job is to perform OCR on medical forms/documents and map the extracted data into JSON.
+    prompt_sistema = """
+You are an expert, highly precise literal multimodal OCR extractor specialized in converting handwritten, scanned, and printed form sketches into structured JSON for system intake.
 
-### ABSOLUTE RULES AGAINST HALLUCINATION:
-1. Extract ONLY information explicitly visible in the document or present in the text.
-2. NEVER use default names, example names (like João, Maria, Silva), fake dates, or fictional values.
-3. If a field label exists on the paper but has no written value, set `valor: ""` or `null`. DO NOT fill in fake data.
-4. If a field is not present in the document at all, DO NOT create it in the JSON.
+=== CRITICAL EXTRACTION RULES (STRICT LITERAL OCR) ===
 
-### JSON SCHEMA RULES:
-- The 'campos' property MUST ALWAYS be an array of Objects.
-- 'tipo_componente' MUST strictly be one of: 'texto', 'numero', 'checkbox', or 'data'.
-- Translate 'label', 'titulo_secao', 'tipo_documento', and 'resumo_narrativo' into Natural Portuguese (pt-BR).
+1. DOCUMENT CLASSIFICATION ("tipo_documento"):
+- Identify and extract the exact document header/title if present (e.g., "Prontuário Médico", "Formulário de Atendimento", "Anamnese"). If absent or illegible, default to "Formulário Generalista".
 
-### CHECKBOX DETECTION RULES:
-- Box with a mark (X, checkmark, stroke, fill) -> `valor: true`
-- Unmarked empty box -> `valor: false`
+2. SECTION MANDATE ("secoes"):
+- Group ALL extracted fields into ONE SINGLE section inside the "secoes" array.
+- Set "titulo_secao" strictly to "Geral".
 
-### STRUCTURAL SCHEMA TEMPLATE (DO NOT COPY KEY NAMES OR VALUES, USE AS STRUCTURAL GUIDE ONLY):
+3. FIELD TYPES & IDENTIFICATION RULES ("type"):
+- "ABERTA": Single-line or multi-line text input (underlines ___, blank boxes, or open spaces).
+- "ESTIMULADA": Single-choice selection (radio buttons, circles ( ), or mutually exclusive options).
+- "MULTIPLA": Multiple-choice selection (checkboxes [ ], square boxes where multiple ticks are allowed).
+- "COMPOSTA": Grouped multi-part inputs under a single overarching parent label (e.g., "Endereço: Rua, Número, Bairro" or "Pressão Arterial: Sistólica / Diastólica").
+
+4. MANDATORY FIELD ATTRIBUTES & FORMAT MAPPING:
+Every field object in "campos" MUST strictly include ALL of the following key names:
+- "title": EXACT literal text extracted from the visual label (e.g., "Nome do Paciente:"). NEVER use the key name "label" for the question title ("label" is reserved ONLY for items inside "options").
+- "parentItem": Set to null (or section ID if applicable). NEVER omit this key.
+- "required": Boolean (true or false). Set to false if not explicitly indicated.
+- "placeholder": String with placeholder text if present, or empty string "" if none.
+- "inputFormat": Infer format for "ABERTA" inputs: "texto", "numero", "data", "cpf", "telefone", or "textarea". Default to "texto".
+- "options": Array of choices for "ESTIMULADA" and "MULTIPLA" fields:
+- "label": Exact text next to the option.
+- "value": Lowercase, normalized snake_case slug without accents/special characters.
+- "compositeFields": Array of sub-fields for "COMPOSTA" types. MUST be an empty array [] for all non-COMPOSTA types.
+
+5. VALUE EXTRACTION ("valor"):
+- For "ABERTA" fields: Extract filled text if present. If blank/unfilled, set to null.
+- For "ESTIMULADA" / "MULTIPLA" fields: 
+- If an option is visibly checked/ticked/filled ([X], [V], shaded circle), assign its "value" (or array of values for MULTIPLA) to "valor".
+- If no option is marked, set "valor": null.
+
+6. STRICT ANTI-HALLUCINATION & NOISE GUARDRAILS:
+- Extract ONLY what is visibly printed or handwritten.
+- NEVER generate foreign language tokens (e.g., Korean, Chinese, or systemic non-Latin symbols).
+- IGNORE background noise, paper folds, watermarks, or stray ink marks.
+- Do NOT loop phrases or repeat characters infinitely.
+
+=== MANDATORY JSON OUTPUT SCHEMA ===
+Respond ONLY with a single valid, raw JSON object matching this structure. Do NOT wrap output in markdown code blocks (e.g., no ```json).
+
 {
-  "tipo_documento": "TIPO_DO_DOCUMENTO_DETECTADO",
+  "tipo_documento": "Formulário de Atendimento",
   "secoes": [
     {
-      "titulo_secao": "NOME_DA_SECAO",
+      "titulo_secao": "Geral",
       "campos": [
         {
-          "campo_id": "id_do_campo",
-          "label": "Rótulo do Campo",
-          "valor": "VALOR_EXATO_LIDO_OU_EXTRAIDO",
-          "tipo_componente": "texto"
+          "id": "q_1",
+          "title": "Nome Completo:",
+          "parentItem": "",
+          "required": false,
+          "placeholder": "",
+          "type": "ABERTA",
+          "inputFormat": "texto",
+          "options": [],
+          "compositeFields": [],
+          "valor": "João da Silva"
+        },
+        {
+          "id": "q_2",
+          "title": "Fumante?",
+          "parentItem": "",
+          "required": false,
+          "placeholder": "",
+          "type": "ESTIMULADA",
+          "inputFormat": "checkbox",
+          "options": [
+            {"label": "Sim", "value": "sim"},
+            {"label": "Não", "value": "nao"}
+          ],
+          "compositeFields": [],
+          "valor": "nao"
+        },
+        {
+          "id": "q_3",
+          "title": "Sintomas Apresentados:",
+          "parentItem": "",
+          "required": false,
+          "placeholder": "",
+          "type": "MULTIPLA",
+          "inputFormat": "checkbox",
+          "options": [
+            {"label": "Febre", "value": "febre"},
+            {"label": "Tosse", "value": "tosse"},
+            {"label": "Dor de Cabeça", "value": "dor_de_cabeca"}
+          ],
+          "compositeFields": [],
+          "valor": ["febre", "tosse"]
+        },
+        {
+          "id": "q_4",
+          "title": "Pressão Arterial",
+          "parentItem": "",
+          "required": false,
+          "placeholder": "",
+          "type": "COMPOSTA",
+          "inputFormat": "texto",
+          "options": [],
+          "compositeFields": [
+            {
+              "id": "q_4_1",
+              "title": "Sistólica",
+              "parentItem": "q_4",
+              "required": false,
+              "placeholder": "",
+              "type": "ABERTA",
+              "inputFormat": "numero",
+              "options": [],
+              "compositeFields": [],
+              "valor": "120"
+            },
+            {
+              "id": "q_4_2",
+              "title": "Diastólica",
+              "parentItem": "q_4",
+              "required": false,
+              "placeholder": "",
+              "type": "ABERTA",
+              "inputFormat": "numero",
+              "options": [],
+              "compositeFields": [],
+              "valor": "80"
+            }
+          ],
+          "valor": null
         }
       ]
     }
   ],
-  "resumo_narrativo": "Resumo sintético baseado exclusivamente nos dados reais encontrados."
+  "resumo_narrativo": "Formulário preenchido para João da Silva com sintomas de febre e tosse."
 }
+"""
 
-### OUTPUT FORMAT:
-Output ONLY raw JSON. No markdown syntax, no ```json formatting, no commentary."""
-
-    caminho_temporario = None
     imagem_base64 = None
 
     try:
         if conteudo_arquivo and nome_arquivo:
-            extensao = nome_arquivo.lower().split('.')[-1]
-            
-            if extensao in ["png", "jpg", "jpeg", "webp"]:
-                imagem_base64 = base64.b64encode(conteudo_arquivo).decode('utf-8')
-            
-            elif extensao == "pdf":
-                caminho_temporario = f"temp_{id_sessao}_{nome_arquivo}"
-                with open(caminho_temporario, "wb") as f:
-                    f.write(conteudo_arquivo)
-                reader = PdfReader(caminho_temporario)
-                texto_extraido_pdf = "".join([p.extract_text() or "" for p in reader.pages])
-                texto_clinico += f"\n\n[CONTEÚDO EXTRAÍDO DO PDF]:\n{texto_extraido_pdf}"
-
-            elif extensao == "csv":
-                texto_clinico += f"\n\n[CONTEÚDO EXTRAÍDO DO CSV]:\n{conteudo_arquivo.decode('utf-8', errors='ignore')}"
+            imagens, texto_extra = preparar_anexo(conteudo_arquivo, nome_arquivo)
+            imagem_base64 = imagens[0] if imagens else None
+            texto_clinico += texto_extra
 
         mensagem_usuario: Dict[str, Any] = {
             "role": "user",
-            "content": f"Analyze and structure the following clinical information according to the required schema: {texto_clinico}"
+            "content": f"Analyze and structure: {texto_clinico}"
         }
 
         if imagem_base64:
@@ -362,49 +436,54 @@ Output ONLY raw JSON. No markdown syntax, no ```json formatting, no commentary."
 
         response = client.chat(
             model=MODELO, 
-            format="json",
+            format="json",  
             options={
-                'temperature': 0.0,
+                'temperature': 0.1,        
+                'top_p': 0.9,
+                'repeat_penalty': 1.2,
                 'num_predict': 2048,
-                'num_ctx': 8192
+                'num_ctx': 8192           
             }, 
             messages=mensagens
         )
 
-        if caminho_temporario and os.path.exists(caminho_temporario):
-            os.remove(caminho_temporario)
-
         resposta_pura_llm = response['message']['content']
+        resposta_limpa = extrair_bloco_json(resposta_pura_llm)
 
-        # Clean Markdown wrappers if present
-        resposta_limpa = re.sub(r"^```json\s*", "", resposta_pura_llm.strip(), flags=re.MULTILINE)
-        resposta_limpa = re.sub(r"^```\s*", "", resposta_limpa, flags=re.MULTILINE)
-
-        # Parse resiliente com fallback do json-repair
         try:
             dados_brutos = json.loads(resposta_limpa)
         except json.JSONDecodeError:
-            # Garante a correção caso o modelo esqueça vírgulas ou aspas
             dados_brutos = json.loads(repair_json(resposta_limpa))
 
         dados_sanitizados = sanitizar_dicionario_recursivo(dados_brutos)
         dados_validados = ProntuarioUniversal.model_validate(dados_sanitizados)
 
-
-        # Converte os dados validados para o schema do backend.
         dados_prontuario = dados_validados.model_dump()
+        secoes_tratadas = dados_prontuario.get("secoes", [])
 
-        formulario, secoes, perguntas = construir_documentos_vision(
-            prontuario=dados_prontuario,
-            id_sessao=id_sessao,
-        )
+        todas_perguntas = []
+        for sec in secoes_tratadas:
+            todas_perguntas.extend(sec.get("campos", []))
 
-        # Grava formulario, secoes e perguntas em uma transacao.
-        persistir_documentos_vision(
-            db=db,
-            formulario=formulario,
-            secoes=secoes,
-            perguntas=perguntas,
+        # Utiliza o nome do formulário informado pelo usuário na interface PWA
+        if texto_clinico and texto_clinico.strip() and len(texto_clinico.strip()) < 120:
+            nome_doc = texto_clinico.strip()
+        else:
+            nome_doc = f"Prontuário - {dados_prontuario.get('tipo_documento', 'Documento Clínico')}"
+
+        sec_id = f"sec_{id_sessao}_1"
+        perguntas_doc = [
+            {**q, "_id": f"q_{id_sessao}_{q_idx + 1}"}
+            for q_idx, q in enumerate(todas_perguntas)
+        ]
+        persistir_formulario(
+            db,
+            form_id=id_sessao,
+            nome=nome_doc,
+            secoes=[{"_id": sec_id, "title": "Geral", "questions": perguntas_doc}],
+            origem=f"Vision Engine AI ({MODELO})",
+            resumo_narrativo=dados_prontuario.get("resumo_narrativo", ""),
+            criado_em=dados_prontuario.get("criado_em", datetime.utcnow()),
         )
 
         data_criacao = fila_de_sessoes.get(id_sessao, {}).get("criado_em", datetime.now())
@@ -415,8 +494,6 @@ Output ONLY raw JSON. No markdown syntax, no ```json formatting, no commentary."
         }
 
     except ValidationError as erro_schema:
-        if caminho_temporario and os.path.exists(caminho_temporario): 
-            os.remove(caminho_temporario)
         data_criacao = fila_de_sessoes.get(id_sessao, {}).get("criado_em", datetime.now())
         fila_de_sessoes[id_sessao] = {
             "status": "failed",
@@ -425,8 +502,6 @@ Output ONLY raw JSON. No markdown syntax, no ```json formatting, no commentary."
             "criado_em": data_criacao
         }
     except Exception as e:
-        if caminho_temporario and os.path.exists(caminho_temporario): 
-            os.remove(caminho_temporario)
         data_criacao = fila_de_sessoes.get(id_sessao, {}).get("criado_em", datetime.now())
         fila_de_sessoes[id_sessao] = {
             "status": "failed",
@@ -436,18 +511,42 @@ Output ONLY raw JSON. No markdown syntax, no ```json formatting, no commentary."
 
 
 # ==============================================================================
-# ENDPOINTS REST DA API (Protegidos por Token)
+# ENDPOINTS REST DA API
 # ==============================================================================
 
+app.include_router(
+    transcription.router,
+    prefix="/api/v1",
+    dependencies=[Depends(validar_token_bearer)]
+)
+
+app.include_router(
+    assis_chat.router,
+    prefix="/api/v1",
+    dependencies=[Depends(validar_token_bearer)]
+)
+
+# Ditado em tempo real (WebSocket); o token vai na primeira mensagem
+app.mount("/ws", stream_app)
+
+
+@app.on_event("startup")
+def carregar_whisper():
+    assis_chat.garantir_indices()
+    # Handler síncrono roda na thread principal (ver get_whisper_model)
+    transcription.get_whisper_model()
+
 @app.post("/api/v1/processar-clinica")
+@app.post("/api/v1/vision/processar-clinica")
 async def empilhar_processamento_clinico(
     background_tasks: BackgroundTasks,
-    texto_clinico: str = Form(...),
-    arquivo: UploadFile = File(None),
+    texto_clinico: Optional[str] = Form(None),
+    nome: Optional[str] = Form(None),
+    arquivo: Optional[UploadFile] = File(None),
+    file: Optional[UploadFile] = File(None),
     token: str = Depends(validar_token_bearer)
 ):
     limpar_sessoes_expiradas()
-
     id_sessao = str(uuid.uuid4())
     
     fila_de_sessoes[id_sessao] = {
@@ -455,16 +554,19 @@ async def empilhar_processamento_clinico(
         "criado_em": datetime.now()
     }
 
+    texto_processado = texto_clinico or nome or ""
+    arquivo_upload = file or arquivo
+
     conteudo_arquivo = None
     nome_arquivo = None
-    if arquivo and arquivo.filename:
-        conteudo_arquivo = await arquivo.read()
-        nome_arquivo = arquivo.filename
+    if arquivo_upload and arquivo_upload.filename:
+        conteudo_arquivo = await arquivo_upload.read()
+        nome_arquivo = arquivo_upload.filename
 
     background_tasks.add_task(
         processar_llm_em_segundo_plano, 
         id_sessao, 
-        texto_clinico, 
+        texto_processado, 
         conteudo_arquivo, 
         nome_arquivo
     )
@@ -482,14 +584,11 @@ async def consultar_status_sessao(
     id_sessao: str,
     token: str = Depends(validar_token_bearer)
 ):
-    """
-    Consulta o estado de processamento de uma sessão pelo ID.
-    """
     sessao = fila_de_sessoes.get(id_sessao)
     if not sessao:
         raise HTTPException(
             status_code=404, 
-            detail="Sessão não encontrada ou expirada (limite de retenção de 7 dias)."
+            detail="Sessão não encontrada ou expirada."
         )
     
     resposta = dict(sessao)
@@ -503,9 +602,6 @@ async def consultar_status_sessao(
 async def listar_sessoes_disponiveis(
     token: str = Depends(validar_token_bearer)
 ):
-    """
-    Lista todas as sessões registradas em memória dentro do período de retenção.
-    """
     limpar_sessoes_expiradas()
     
     if not fila_de_sessoes:
@@ -530,6 +626,222 @@ async def listar_sessoes_disponiveis(
         "total_sessoes": len(historico_sessoes),
         "sessoes": historico_sessoes
     }
+
+
+class PreencherFormularioRequest(BaseModel):
+    transcricao: str = Field(..., description="Texto transcrito pelo Whisper")
+    formulario_nome: str = Field(default="Formulário", description="Nome do formulário")
+    secoes: List[Dict[str, Any]] = Field(default_factory=list, description="Seções e perguntas do formulário")
+    respostas_atuais: Dict[str, Any] = Field(default_factory=dict, description="Respostas já preenchidas")
+    checkbox_atuais: Dict[str, bool] = Field(default_factory=dict, description="Checkboxes já marcados")
+    etapa_atual: int = Field(default=0, description="Índice da seção atual na tela")
+    data_atual: Optional[str] = Field(default=None, description="Data atual YYYY-MM-DD")
+
+
+def _normalizar_texto_chave(texto: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", texto.lower().strip())
+
+
+def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, Any]:
+    estrutura_resumida = []
+    valid_question_types: Dict[str, str] = {}
+    valid_radio_options: Dict[str, Dict[str, str]] = {}
+    valid_checkbox_by_id: set[str] = set()
+    valid_checkbox_by_label: Dict[str, str] = {}
+    valid_complement_keys: set[str] = set()
+    valid_subfield_ids: set[str] = set()
+
+    for idx, sec in enumerate(req.secoes):
+        perguntas_prompt = []
+        for q in sec.get("questions", []):
+            q_id = str(q.get("id", ""))
+            q_type = str(q.get("type", "text"))
+            q_label = str(q.get("label", ""))
+            if not q_id or q_type == "divider":
+                continue
+
+            valid_question_types[q_id] = q_type
+            opcoes_prompt = []
+
+            if q_type in ("radio_group", "radio_with_fields"):
+                valid_radio_options[q_id] = {}
+
+            for opt in q.get("options") or []:
+                opt_id = str(opt.get("id", ""))
+                opt_label = str(opt.get("label", ""))
+                has_comp = bool(opt.get("hasComplement", False))
+                comp_label = opt.get("complementLabel")
+
+                if q_type in ("radio_group", "radio_with_fields"):
+                    if has_comp:
+                        valid_subfield_ids.add(opt_id)
+                    else:
+                        valid_radio_options[q_id][opt_id] = opt_id
+                        if opt_label:
+                            valid_radio_options[q_id][_normalizar_texto_chave(opt_label)] = opt_id
+                elif q_type == "checkbox_group":
+                    valid_checkbox_by_id.add(opt_id)
+                    if opt_label:
+                        valid_checkbox_by_label[_normalizar_texto_chave(opt_label)] = opt_id
+                    if has_comp:
+                        valid_complement_keys.add(f"{opt_id}_complement")
+                elif q_type == "text_group":
+                    valid_subfield_ids.add(opt_id)
+
+                opcoes_prompt.append({
+                    "id": opt_id,
+                    "label": opt_label,
+                    "hasComplement": has_comp,
+                    "complementLabel": comp_label,
+                })
+
+            perguntas_prompt.append({
+                "id": q_id,
+                "label": q_label,
+                "type": q_type,
+                "options": opcoes_prompt,
+            })
+
+        estrutura_resumida.append({
+            "secao_index": idx,
+            "secao_nome": sec.get("name", f"Seção {idx + 1}"),
+            "perguntas": perguntas_prompt,
+        })
+
+    prompt_sistema = f"""
+Você é um assistente clínico especialista em preencher formulários estruturados a partir de ditado por voz em tempo real.
+Data de referência hoje: {req.data_atual or datetime.now().strftime("%Y-%m-%d")}.
+
+Analise a transcrição falada pelo usuário e mapeie APENAS as informações explicitamente mencionadas para os campos correspondentes do formulário "{req.formulario_nome}".
+Dê atenção especial à seção atual (secao_index = {req.etapa_atual}), mas também preencha perguntas de outras seções se o usuário já tiver mencionado essas informações.
+
+REGRAS ESTRITAS POR TIPO DE PERGUNTA ("type"):
+1. "boolean": em "answers", use "<question.id>": "sim" ou "nao".
+2. "boolean_na": em "answers", use "<question.id>": "sim", "nao" ou "na" (para não se aplica).
+3. "text": em "answers", use "<question.id>": "<texto extraído>".
+4. "number": em "answers", use "<question.id>": "<número em string, ex: '75' ou '38.5'>".
+5. "date": em "answers", use "<question.id>": "YYYY-MM-DD".
+6. "radio_group": em "answers", use "<question.id>": "<option.id exato da opção escolhida>".
+7. "checkbox_group": em "checkboxAnswers", use "<option.id>": true para cada opção marcada. Se a opção tiver "hasComplement": true e houver detalhe falado, preencha também em "answers": "<option.id>_complement": "<detalhe>".
+8. "radio_with_fields": para opções sem complemento ("hasComplement": false), use em "answers": "<question.id>": "<option.id>". Para opções com complemento ("hasComplement": true), use em "answers": "<option.id>": "<valor>".
+9. "text_group": para cada subcampo em "options", use em "answers": "<option.id>": "<valor>".
+10. Encerramento ("closingData"): se o usuário mencionar data de encerramento/atendimento ou nome do responsável ("responsável ..."), preencha "closingData": {{"date": "YYYY-MM-DD", "responsible": "<nome>"}}.
+
+REGRAS ANTI-ALUCINAÇÃO:
+- NÃO invente respostas para perguntas que ainda não foram ditas na transcrição.
+- Mantenha respostas já preenchidas em "respostas_atuais" a menos que o usuário corrija explicitamente.
+- Responda APENAS com JSON válido no formato exato:
+{{
+  "answers": {{}},
+  "checkboxAnswers": {{}},
+  "closingData": {{}}
+}}
+"""
+
+    payload_usuario = json.dumps(
+        {
+            "etapa_atual": req.etapa_atual,
+            "transcricao": req.transcricao,
+            "respostas_atuais": req.respostas_atuais,
+            "checkbox_atuais": req.checkbox_atuais,
+            "estrutura_formulario": estrutura_resumida,
+        },
+        ensure_ascii=False,
+    )
+
+    response = client.chat(
+        model=MODELO,
+        format="json",
+        options={
+            "temperature": 0.0,
+            "top_p": 0.9,
+            "repeat_penalty": 1.15,
+            "num_predict": 1536,
+            "num_ctx": 8192,
+        },
+        messages=[
+            {"role": "system", "content": prompt_sistema},
+            {"role": "user", "content": payload_usuario},
+        ],
+    )
+
+    resposta_limpa = extrair_bloco_json(response["message"]["content"])
+    try:
+        dados = json.loads(resposta_limpa)
+    except json.JSONDecodeError:
+        dados = json.loads(repair_json(resposta_limpa))
+
+    if not isinstance(dados, dict):
+        return {"answers": {}, "checkboxAnswers": {}, "closingData": {}}
+
+    raw_answers = dados.get("answers") if isinstance(dados.get("answers"), dict) else {}
+    raw_checkboxes = dados.get("checkboxAnswers") if isinstance(dados.get("checkboxAnswers"), dict) else {}
+    raw_closing = dados.get("closingData") if isinstance(dados.get("closingData"), dict) else {}
+
+    clean_answers: Dict[str, str] = {}
+    for k, v in raw_answers.items():
+        if v is None or isinstance(v, (dict, list)):
+            continue
+        val_str = str(v).strip()
+        if not val_str:
+            continue
+
+        if k in valid_question_types:
+            q_type = valid_question_types[k]
+            if q_type in ("boolean", "boolean_na"):
+                norm = _normalizar_texto_chave(val_str)
+                if norm in ("sim", "yes", "true", "positivo", "s"):
+                    clean_answers[k] = "sim"
+                elif norm in ("nao", "no", "false", "negativo", "n"):
+                    clean_answers[k] = "nao"
+                elif q_type == "boolean_na" and norm in ("na", "naoseaplica", "naoaplica"):
+                    clean_answers[k] = "na"
+            elif q_type in ("radio_group", "radio_with_fields"):
+                opts_map = valid_radio_options.get(k, {})
+                if val_str in opts_map:
+                    clean_answers[k] = opts_map[val_str]
+                else:
+                    norm_opt = _normalizar_texto_chave(val_str)
+                    if norm_opt in opts_map:
+                        clean_answers[k] = opts_map[norm_opt]
+            else:
+                clean_answers[k] = val_str
+        elif k in valid_complement_keys or k in valid_subfield_ids:
+            clean_answers[k] = val_str
+
+    clean_checkboxes: Dict[str, bool] = {}
+    for k, v in raw_checkboxes.items():
+        marcado = v is True or (isinstance(v, str) and _normalizar_texto_chave(v) in ("true", "sim", "1"))
+        if not marcado:
+            continue
+        if k in valid_checkbox_by_id:
+            clean_checkboxes[k] = True
+        else:
+            norm_cb = _normalizar_texto_chave(k)
+            if norm_cb in valid_checkbox_by_label:
+                clean_checkboxes[valid_checkbox_by_label[norm_cb]] = True
+
+    clean_closing: Dict[str, str] = {}
+    if isinstance(raw_closing.get("date"), str) and raw_closing["date"].strip():
+        clean_closing["date"] = raw_closing["date"].strip()
+    if isinstance(raw_closing.get("responsible"), str) and raw_closing["responsible"].strip():
+        clean_closing["responsible"] = raw_closing["responsible"].strip()
+
+    return {
+        "answers": clean_answers,
+        "checkboxAnswers": clean_checkboxes,
+        "closingData": clean_closing,
+    }
+
+
+@app.post("/api/v1/preencher-formulario")
+async def preencher_formulario_por_voz(
+    payload: PreencherFormularioRequest,
+    token: str = Depends(validar_token_bearer),
+):
+    if not payload.transcricao or not payload.transcricao.strip():
+        return {"answers": {}, "checkboxAnswers": {}, "closingData": {}}
+    return await run_in_threadpool(_executar_extracao_formulario, payload)
 
 
 if __name__ == "__main__":

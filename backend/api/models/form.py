@@ -1,15 +1,17 @@
-from typing import List
+from typing import List, Optional
 
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from datetime import datetime
-from typing import Optional
+from .soft_delete import SoftDeleteOut
 
 class FormMetadata(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     version: str = Field(..., min_length=1, max_length=20)
     active: bool
+    origem: Optional[str] = Field(
+        default=None, description="Origem da criação do formulário (ex: Vision Engine AI)"
+    )
 
     @field_validator("version")
     @classmethod
@@ -69,25 +71,23 @@ class FormCreate(FormBase):
         extra="forbid",
         json_schema_extra={
             "example": {
+                "id": "form_001",
                 "name": "Anamnese Inicial",
                 "sections": [],
-                "metadata": {"version": "1.0", "active": True},
+                "metadata": {
+                    "version": "1.0",
+                    "active": True,
+                    "origem": "Vision Engine AI (qwen2.5vl:7b)",
+                },
             }
         },
     )
 
-    id: str | None = Field(
-    default=None,
-    pattern=r"^form_\d{3,}$"
-    )
+    id: str = Field(..., pattern=r"^form_\d{3}$")
 
-    
     @field_validator("id")
     @classmethod
-    def validar_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-
+    def validar_id(cls, value: str) -> str:
         value = value.strip()
 
         if value.lower() == "string":
@@ -109,39 +109,26 @@ class FormUpdate(FormBase):
     )
 
 
-class FormSummaryOut(BaseModel):
+class FormSummaryOut(SoftDeleteOut):
     """Representação resumida de um formulário, usada na listagem."""
 
-    model_config = ConfigDict(
-    populate_by_name=True,
-    serialize_by_alias=True
-)
+    model_config = ConfigDict(populate_by_name=True)
 
     id: str = Field(..., alias="_id")
     name: str
     metadata: FormMetadata
     questionCount: int
-    deletedAt: Optional[datetime] = None
-    purgeAt: Optional[datetime] = None
-    updatedAt: Optional[datetime] = None
 
 
-class FormOut(BaseModel):
+class FormOut(SoftDeleteOut):
     """Representação completa de um formulário."""
 
-    model_config = ConfigDict(
-    populate_by_name=True,
-    serialize_by_alias=True
-)
+    model_config = ConfigDict(populate_by_name=True)
 
     id: str = Field(..., alias="_id")
     name: str
     sections: List[str]
     metadata: FormMetadata
-    deletedAt: Optional[datetime] = None
-    purgeAt: Optional[datetime] = None
-    updatedAt: Optional[datetime] = None
-
 
 
 class FormListOut(BaseModel):

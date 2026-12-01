@@ -1,4 +1,3 @@
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from bson import ObjectId
@@ -7,114 +6,19 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from ..database import db
 from ..models import MessageOut
-from ..models.submission import (
-    SubmissionCreate,
-    SubmissionListOut,
-    SubmissionOut,
-    SubmissionUpdate,
+from ..models.submission import SubmissionCreate, SubmissionListOut, SubmissionOut
+from ..soft_delete import (
+    ATIVO,
+    agora_utc,
+    campos_exclusao,
+    campos_restauracao,
+    esta_excluido,
+    verificar_prazo_restauracao,
 )
-from ..config import SOFT_DELETE_RETENTION_DAYS
 
 router = APIRouter(prefix="/submissions", tags=["submissions"])
 
 SUBMISSION_NAO_ENCONTRADA = "Submissão não encontrada"
-
-def obter_campos_validos_do_formulario(form_id: str):
-    form = db.forms.find_one({"_id": form_id})
-
-    if form is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Formulário não encontrado",
-        )
-
-    perguntas = set()
-    secoes_visitadas = set()
-
-    def percorrer_secao(section_id: str):
-        if section_id in secoes_visitadas:
-            return
-
-        secoes_visitadas.add(section_id)
-
-        section = db.sections.find_one({"_id": section_id})
-
-        if section is None:
-            return
-
-        perguntas.update(section.get("questions", []))
-
-        for subsection_id in section.get("subSections", []):
-            percorrer_secao(subsection_id)
-
-    for section_id in form.get("sections", []):
-        percorrer_secao(section_id)
-
-    opcoes_checkbox = set()
-    complementos = set()
-
-    documentos_perguntas = db.questions.find(
-        {"_id": {"$in": list(perguntas)}}
-    )
-
-    for pergunta in documentos_perguntas:
-        tipo = pergunta.get("type")
-
-        for opcao in pergunta.get("options", []):
-            valor = opcao.get("value")
-
-            if not valor:
-                continue
-
-            if tipo == "MULTIPLA":
-                opcoes_checkbox.add(valor)
-
-            if opcao.get("hasComplement"):
-                complementos.add(f"{valor}_complement")
-
-    return perguntas, opcoes_checkbox, complementos
-
-def validar_respostas_do_formulario(
-    form_id: str,
-    answers: dict,
-    checkbox_answers: dict,
-):
-    (
-        perguntas_validas,
-        opcoes_checkbox_validas,
-        complementos_validos,
-    ) = obter_campos_validos_do_formulario(form_id)
-
-    chaves_answers_validas = (
-        perguntas_validas | complementos_validos
-    )
-
-    answers_invalidos = (
-        set(answers.keys()) - chaves_answers_validas
-    )
-
-    if answers_invalidos:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Respostas não pertencem ao formulário: "
-                + ", ".join(sorted(answers_invalidos))
-            ),
-        )
-
-    checkbox_invalidos = (
-        set(checkbox_answers.keys())
-        - opcoes_checkbox_validas
-    )
-
-    if checkbox_invalidos:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Opções de checkbox não pertencem ao formulário: "
-                + ", ".join(sorted(checkbox_invalidos))
-            ),
-        )
 
 
 @router.post(
@@ -130,19 +34,11 @@ def validar_respostas_do_formulario(
     ),
 )
 def criar_submission(submission: SubmissionCreate):
+    if db.forms.find_one({"_id": submission.formId, "deletedAt": {"$ne": None}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="O formulário desta submissão está excluído")
 
-    validar_respostas_do_formulario(
-    form_id=submission.formId,
-    answers=submission.answers,
-    checkbox_answers=submission.checkboxAnswers,
-)
-
-    agora = datetime.now(timezone.utc)
     nova_submission = submission.model_dump()
-    nova_submission["submittedAt"] = agora
-    nova_submission["deletedAt"] = None
-    nova_submission["purgeAt"] = None
-    nova_submission["updatedAt"] = agora
+    nova_submission["submittedAt"] = agora_utc()
 
     resultado = db.submissions.insert_one(nova_submission)
 
@@ -163,17 +59,9 @@ def listar_submissions(
         None, alias="status", description="Filtra por status (draft ou completed)"
     ),
     limit: int = Query(100, ge=1, le=500),
-    include_deleted: bool = Query(False),
+    include_deleted: bool = Query(False, description="Inclui submissões excluídas"),
 ):
-    if include_deleted:
-        filtro = {}
-    else:
-        filtro = {
-            "$or": [
-                {"deletedAt": None},
-                {"deletedAt": {"$exists": False}}
-            ]
-        }
+    filtro = {} if include_deleted else dict(ATIVO)
     if formId is not None:
         filtro["formId"] = formId
     if entity is not None:
@@ -202,13 +90,7 @@ def buscar_submission_por_id(submission_id: str):
     except InvalidId:
         raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
 
-    submission = db.submissions.find_one({
-        "_id": object_id,
-        "$or": [
-            {"deletedAt": None},
-            {"deletedAt": {"$exists": False}}
-        ]
-    })
+    submission = db.submissions.find_one({"_id": object_id, **ATIVO})
 
     if submission is None:
         raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
@@ -217,204 +99,62 @@ def buscar_submission_por_id(submission_id: str):
     return submission
 
 
+def _object_id(submission_id: str) -> ObjectId:
+    try:
+        return ObjectId(submission_id)
+    except InvalidId:
+        raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
+
+
 @router.delete(
     "/{submission_id}",
     response_model=MessageOut,
-    summary="Remove uma submissão",
+    summary="Remove uma submissão (exclusão lógica)",
+    description=(
+        "Marca a submissão como excluída. Ela pode ser restaurada até `purgeAt`; "
+        "depois disso o MongoDB a apaga definitivamente (índice TTL)."
+    ),
     responses={404: {"description": SUBMISSION_NAO_ENCONTRADA}},
 )
 def deletar_submission(submission_id: str):
-
-    try:
-        object_id = ObjectId(submission_id)
-    except InvalidId:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
-
-    submission = db.submissions.find_one({
-        "_id": object_id
-    })
+    object_id = _object_id(submission_id)
+    submission = db.submissions.find_one({"_id": object_id})
 
     if submission is None:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
+        raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
+
+    if not esta_excluido(submission):
+        db.submissions.update_one(
+            {"_id": object_id, **ATIVO}, {"$set": campos_exclusao(agora_utc())}
         )
 
-    # DELETE idempotente
-    if submission.get("deletedAt") is not None:
-        return {
-            "mensagem": "Submissão removida com sucesso",
-            "id": submission_id
-        }
+    return {"mensagem": "Submissão removida com sucesso", "id": submission_id}
 
-    agora = datetime.now(timezone.utc)
-
-    purge_at = agora + timedelta(
-        days=SOFT_DELETE_RETENTION_DAYS
-    )
-
-    db.submissions.update_one(
-        {
-            "_id": object_id
-        },
-        {
-            "$set": {
-                "deletedAt": agora,
-                "purgeAt": purge_at,
-                "updatedAt": agora
-            }
-        }
-    )
-
-    return {
-        "mensagem": "Submissão removida com sucesso",
-        "id": submission_id
-    }
-
-@router.patch(
-    "/{submission_id}",
-    response_model=SubmissionOut,
-    summary="Atualiza uma submissão parcialmente",
-    responses={404: {"description": SUBMISSION_NAO_ENCONTRADA}},
-)
-def atualizar_submission(
-    submission_id: str,
-    submission: SubmissionUpdate
-):
-
-    try:
-        object_id = ObjectId(submission_id)
-    except InvalidId:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
-
-    existente = db.submissions.find_one({
-        "_id": object_id,
-        "$or": [
-            {"deletedAt": None},
-            {"deletedAt": {"$exists": False}}
-        ]
-    })
-
-    if existente is None:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
-
-    dados_atualizados = submission.model_dump(
-        exclude_unset=True
-    )
-
-    if (
-        "answers" in dados_atualizados
-        or "checkboxAnswers" in dados_atualizados
-    ):
-        answers_para_validar = dados_atualizados.get(
-            "answers",
-            existente.get("answers", {}),
-        )
-
-        checkbox_para_validar = dados_atualizados.get(
-            "checkboxAnswers",
-            existente.get("checkboxAnswers", {}),
-        )
-
-        validar_respostas_do_formulario(
-            form_id=existente["formId"],
-            answers=answers_para_validar or {},
-            checkbox_answers=checkbox_para_validar or {},
-        )
-
-    dados_atualizados["updatedAt"] = datetime.now(timezone.utc)
-
-    db.submissions.update_one(
-        {"_id": object_id},
-        {
-            "$set": dados_atualizados
-        }
-    )
-
-    atualizada = db.submissions.find_one({
-        "_id": object_id
-    })
-
-    atualizada["_id"] = str(atualizada["_id"])
-
-    return atualizada
 
 @router.post(
     "/{submission_id}/restore",
     response_model=MessageOut,
-    summary="Restaura uma submissão",
-    responses={404: {"description": SUBMISSION_NAO_ENCONTRADA}},
+    summary="Restaura uma submissão excluída",
+    responses={
+        404: {"description": SUBMISSION_NAO_ENCONTRADA},
+        409: {"description": "Prazo de restauração expirado"},
+    },
 )
 def restaurar_submission(submission_id: str):
-    try:
-        object_id = ObjectId(submission_id)
-    except InvalidId:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
-
-    submission = db.submissions.find_one({
-        "_id": object_id
-    })
+    object_id = _object_id(submission_id)
+    submission = db.submissions.find_one({"_id": object_id})
 
     if submission is None:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
+        raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
 
-    # Se já estiver ativa, restauração é no-op
-    if submission.get("deletedAt") is None:
-        return {
-            "mensagem": "Submissão já está ativa",
-            "id": submission_id
-        }
+    if not esta_excluido(submission):
+        return {"mensagem": "Submissão já está ativa", "id": submission_id}
 
-    purge_at = submission.get("purgeAt")
-
-    # Uma submissão deletada sem purgeAt não pode ser restaurada
-    if purge_at is None:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
-
-    agora = datetime.now(timezone.utc)
-
-    # O PyMongo pode retornar datetime sem timezone.
-    # Nesse caso, tratamos como UTC.
-    if purge_at.tzinfo is None:
-        purge_at = purge_at.replace(tzinfo=timezone.utc)
-
-    # Já passou da janela de retenção
-    if purge_at < agora:
-        raise HTTPException(
-            status_code=404,
-            detail=SUBMISSION_NAO_ENCONTRADA
-        )
+    verificar_prazo_restauracao(submission)
 
     db.submissions.update_one(
-        {"_id": object_id},
-        {
-            "$set": {
-                "deletedAt": None,
-                "purgeAt": None,
-                "updatedAt": agora
-            }
-        }
+        {"_id": object_id, "deletedAt": submission["deletedAt"]},
+        {"$set": campos_restauracao(agora_utc())},
     )
 
-    return {
-        "mensagem": "Submissão restaurada com sucesso",
-        "id": submission_id
-    }
+    return {"mensagem": "Submissão restaurada com sucesso", "id": submission_id}

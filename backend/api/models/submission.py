@@ -3,9 +3,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from datetime import datetime
-from datetime import datetime
-from typing import Optional, Dict, Any
+from .soft_delete import SoftDeleteOut
 
 AnswerValue = Union[str, int, float, bool, List[str], None]
 
@@ -56,28 +54,14 @@ class SubmissionCreate(SubmissionBase):
     )
 
 
-class SubmissionOut(SubmissionBase):
+class SubmissionOut(SoftDeleteOut, SubmissionBase):
     """Representação completa de uma submissão (formulário preenchido)."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     id: str = Field(..., alias="_id")
     submittedAt: datetime
-    deletedAt: Optional[datetime] = None
-    purgeAt: Optional[datetime] = None
-    updatedAt: Optional[datetime] = None
-    visionSessionId: str | None = None
+
 
 class SubmissionListOut(BaseModel):
     submissions: List[SubmissionOut]
-
-class SubmissionUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    patientData: Optional[Dict[str, Any]] = None
-    answers: Optional[Dict[str, AnswerValue]] = None
-    checkboxAnswers: Optional[Dict[str, bool]] = None
-    closingData: Optional[Dict[str, Any]] = None
-    status: Optional[Literal["draft", "completed"]] = None
-    formName: Optional[str] = None
-    entity: Optional[str] = None

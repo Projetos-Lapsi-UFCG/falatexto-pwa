@@ -35,13 +35,12 @@
   "LOGIN": {
     "TITLE": "FalaTexto",
     "SUBTITLE": "Sign in to continue",
-    "USER_TYPE_LABEL": "User type",
+    "CHOOSE_ROLE": "How do you want to sign in?",
     "USER_TYPE_ADMIN": "Administrator",
     "USER_TYPE_GUEST": "Guest",
     "PIN_LABEL": "Enter your 4-digit PIN",
     "SIGN_IN": "Sign In",
     "ERRORS": {
-      "SELECT_USER_TYPE": "Please select a user type",
       "ENTER_PIN": "Please enter a 4-digit PIN",
       "INVALID_CREDENTIALS": "Invalid credentials"
     },
@@ -97,7 +96,8 @@
         "BIRTH_DATE": "Birth Date",
         "RECORD": "Record",
         "ROOM": "Room",
-        "DATE": "Date"
+        "DATE": "Date",
+        "RESPONSIBLE": "Responsible"
       }
     },
     "ERRORS": {
@@ -109,6 +109,15 @@
     "QUESTIONS_SUFFIX": "questions"
   },
   "CREATE_FORM": {
+    "BACK_TO_OPTIONS": "Back",
+    "CHOOSER": {
+      "TITLE": "How do you want to create the form?",
+      "SUBTITLE": "Choose between creating it with the AI assistant or building it manually.",
+      "ASSIS_TITLE": "Create with Assis",
+      "ASSIS_DESCRIPTION": "Send a clinical text or a file and let the AI assistant do the work.",
+      "MANUAL_TITLE": "Manual Creation",
+      "MANUAL_DESCRIPTION": "Build the form yourself by defining sections and questions."
+    },
     "BACK": "Back to Dashboard",
     "TITLE": "Create New Form",
     "SUBTITLE": "Fill in the details to add a new form to your library.",
@@ -124,12 +133,40 @@
     "SUCCESS": {
       "CREATED": "Form created successfully"
     },
+    "BUILDER": {
+      "TITLE": "Form questions",
+      "SUBTITLE": "Build the sections and questions that will appear when filling out the form.",
+      "ADD_SECTION": "+ Add section",
+      "ADD_QUESTION": "+ Add question",
+      "ADD_OPTION": "+ Add option",
+      "REMOVE_SECTION": "Remove section",
+      "REMOVE_QUESTION": "Remove question",
+      "REMOVE_OPTION": "Remove option",
+      "SECTION_NAME_LABEL": "Section name",
+      "SECTION_NAME_PLACEHOLDER": "e.g. Pre-Operative Data",
+      "QUESTION_LABEL_LABEL": "Question",
+      "QUESTION_LABEL_PLACEHOLDER": "e.g. Does the patient have any allergies?",
+      "QUESTION_TYPE_LABEL": "Answer type",
+      "OPTION_LABEL": "Option",
+      "TYPES": {
+        "TEXT": "Free text",
+        "DATE": "Date",
+        "NUMBER": "Number",
+        "BOOLEAN": "Yes / No",
+        "BOOLEAN_NA": "Yes / No / Not applicable",
+        "RADIO_GROUP": "Single choice (options)",
+        "CHECKBOX_GROUP": "Checkboxes (multiple choice)"
+      },
+      "ERRORS": {
+        "SECTION_NAME_REQUIRED": "Every section needs a name (min 3 characters)",
+        "SECTION_EMPTY": "Add at least one question to each section, or remove the section",
+        "QUESTION_LABEL_REQUIRED": "Every question needs a label (min 3 characters)",
+        "OPTION_REQUIRED": "Checkbox questions need at least one filled-in option"
+      }
+    },
     "VISION": {
       "TITLE": "Process with AI",
-      "SUBTITLE": "Submit a clinical text and, optionally, a file (image or PDF) for automatic processing.",
-      "TEXT_LABEL": "Clinical text",
-      "TEXT_PLACEHOLDER": "Describe the clinical case...",
-      "TEXT_ERROR": "Clinical text is required",
+      "SUBTITLE": "Enter the form name and, optionally, attach a file (image or PDF) for automatic processing.",
       "FILE_LABEL": "File (optional)",
       "FILE_ATTACH": "Attach file",
       "FILE_REMOVE": "Remove file",
@@ -141,10 +178,74 @@
       "SUCCESS": {
         "QUEUED": "Processing submitted (session {{id}})"
       }
+    },
+    "ASSIS_OPTIONS": {
+      "TITLE": "Create with Assis",
+      "SUBTITLE": "Choose how you want to work with the AI assistant.",
+      "CHAT_TITLE": "Create by chatting",
+      "CHAT_DESCRIPTION": "Assis asks questions and builds the form with you, step by step. You review everything before saving.",
+      "CHAT_FEATURE_STEPS": "One question at a time, with a live preview",
+      "CHAT_FEATURE_VOICE": "Answer by typing or speaking",
+      "CHAT_FEATURE_FILE": "Attach an image or PDF and pick what to keep",
+      "CHAT_START": "Chat with Assis"
+    },
+    "ASSIS_CHAT": {
+      "TITLE": "Assis",
+      "UNTITLED": "Untitled form",
+      "LOADING": "Getting the conversation ready…",
+      "TYPING": "Assis is typing…",
+      "PLACEHOLDER": "Type your answer…",
+      "PLACEHOLDER_NAME": "Type or say the form name…",
+      "HINT": "Enter sends · Shift+Enter adds a line",
+      "SEND": "Send",
+      "ATTACH": "Attach image or PDF",
+      "RESTART": "Start over",
+      "NEW_CHAT": "New conversation",
+      "FINALIZE": "Create form",
+      "FINALIZED": "Form created.",
+      "QUICK": {
+        "REVIEW": "Review form",
+        "REVIEW_TEXT": "I think that's it. Can you review the form with me?"
+      },
+      "DRAFT": {
+        "TITLE": "Draft",
+        "TOGGLE": "Draft ({{count}})",
+        "CLOSE": "Close draft",
+        "EMPTY": "Questions show up here as you chat.",
+        "SECTION_EMPTY": "Section without questions (will be skipped).",
+        "EDIT": "Edit title",
+        "REMOVE": "Remove question",
+        "MISSING": "Before creating:"
+      },
+      "TYPES": {
+        "TEXTO": "Text",
+        "NUMERO": "Number",
+        "DATA": "Date",
+        "ESTIMULADA": "Single choice",
+        "MULTIPLA": "Multiple choice",
+        "COMPOSTA": "Composite"
+      },
+      "PENDING": {
+        "TITLE": "{{count}} item(s) found in {{file}}",
+        "ACCEPT": "Add ({{count}})",
+        "DISCARD": "Discard",
+        "FORM_NAME": "Form name: {{name}}"
+      },
+      "SUCCESS": {
+        "CREATED": "Form created successfully"
+      },
+      "ERRORS": {
+        "START_FAILED": "Could not start the conversation. Please try again.",
+        "SEND_FAILED": "Could not send the message. Please try again.",
+        "BUSY": "Wait for Assis to finish replying.",
+        "CONNECTION": "The connection to Assis dropped. The conversation was reloaded.",
+        "FINALIZE_FAILED": "Could not create the form. Please try again."
+      }
     }
   },
   "FORM_DETAIL": {
     "BACK": "Dashboard",
+    "AI_FILL_BTN": "Fill with AI",
     "SUBMISSIONS_BTN": "Submitted forms",
     "LOADING": "Loading form...",
     "NOT_FOUND_TITLE": "Form not found",
@@ -158,7 +259,7 @@
     "LABEL_CREATED_AT": "Created on",
     "LABEL_INPUT_METHOD": "Input Method",
     "FILL_CTA": "Fill this form",
-    "FILL_CTA_HINT": "You will be asked for the patient / client name.",
+    "FILL_CTA_HINT": "You will fill in this form's questions.",
     "DELETE_BTN": "Delete form",
     "DELETE_CONFIRM": "Are you sure you want to delete the form \"{{name}}\"? This action cannot be undone.",
     "DELETE_SUCCESS": "Form deleted successfully.",
@@ -177,6 +278,17 @@
     "CONFIRM": "Confirm",
     "SUCCESS": {
       "STARTED": "Form started successfully"
+    }
+  },
+  "DICTATION": {
+    "START": "Dictate",
+    "CONNECTING": "Connecting...",
+    "STOP": "Stop and transcribe",
+    "PROCESSING": "Transcribing...",
+    "ERRORS": {
+      "MIC_DENIED": "Microphone permission denied or not supported.",
+      "TRANSCRIPTION_FAILED": "Could not transcribe the audio. Please try again.",
+      "NO_SPEECH": "No speech detected. Please try again."
     }
   }
 }
