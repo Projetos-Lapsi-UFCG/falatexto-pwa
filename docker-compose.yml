@@ -28,12 +28,39 @@ services:
     image: ollama/ollama:0.24.0
     container_name: assis_ollama
     restart: unless-stopped
+    # Sobe o servidor, baixa o OLLAMA_MODEL (rápido se já estiver no volume
+    # ollama_data) e mantém o servidor rodando. O trap repassa o SIGTERM do
+    # `docker compose down` pro `ollama serve`. Se o pull falhar, o container
+    # sai com erro e o restart tenta de novo.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        ollama serve &
+        pid=$$!
+        trap 'kill -TERM $$pid; wait $$pid; exit 0' TERM INT
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        echo "Baixando modelo $$OLLAMA_MODEL..."
+        if ! ollama pull "$$OLLAMA_MODEL"; then
+          echo "Falha ao baixar $$OLLAMA_MODEL" >&2
+          kill -TERM $$pid; wait $$pid
+          exit 1
+        fi
+        wait $$pid
+    environment:
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:7b}
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     networks:
       - falatexto-network
+    # Só fica healthy quando o modelo já está baixado, não só com o servidor no ar.
+    healthcheck:
+      test: ["CMD-SHELL", "ollama show \"$$OLLAMA_MODEL\" >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 360
+      start_period: 10s
 
   vision-engine:
     build:
@@ -48,11 +75,11 @@ services:
       database:
         condition: service_healthy
       ollama:
-        condition: service_started
+        condition: service_healthy
     environment:
       MONGO_URI: mongodb://database:27017/?directConnection=true
       OLLAMA_HOST: http://ollama:11434
-      OLLAMA_MODEL: qwen2.5vl:7b
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:7b}
       VISION_API_SECRET_TOKEN: "0000"
       WHISPER_MODEL: small
       WHISPER_DEVICE: cpu
