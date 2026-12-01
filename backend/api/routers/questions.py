@@ -3,6 +3,15 @@ from fastapi import APIRouter, Body, HTTPException, status
 from ..database import db
 from ..models import MessageOut
 from ..models.question import QuestionCreate, QuestionListOut, QuestionOut, QuestionUpdate
+from ..soft_delete import (
+    ATIVO,
+    agora_utc,
+    campos_exclusao,
+    campos_restauracao,
+    esta_excluido,
+    verificar_prazo_restauracao,
+    verificar_secao_e_ancestrais_ativos,
+)
 
 router = APIRouter(tags=["questions"])
 
@@ -95,14 +104,14 @@ QUESTION_EXAMPLES = {
     responses={404: {"description": SECTION_NAO_ENCONTRADA}},
 )
 def listar_questions_da_section(section_id: str):
-    section = db.sections.find_one({"_id": section_id})
+    section = db.sections.find_one({"_id": section_id, **ATIVO})
 
     if section is None:
         raise HTTPException(status_code=404, detail=SECTION_NAO_ENCONTRADA)
 
     question_ids = section.get("questions", [])
 
-    questions_encontradas = list(db.questions.find({"_id": {"$in": question_ids}}))
+    questions_encontradas = list(db.questions.find({"_id": {"$in": question_ids}, **ATIVO}))
 
     questions_por_id = {question["_id"]: question for question in questions_encontradas}
 
@@ -135,14 +144,17 @@ def criar_question_na_section(
     section_id: str,
     question: QuestionCreate = Body(..., openapi_examples=QUESTION_EXAMPLES),
 ):
-    section = db.sections.find_one({"_id": section_id})
-
-    if section is None:
-        raise HTTPException(status_code=404, detail=SECTION_NAO_ENCONTRADA)
+    # 404 se a seção não existe; 409 se ela ou algum ancestral está excluído.
+    verificar_secao_e_ancestrais_ativos(section_id)
 
     question_existente = db.questions.find_one({"_id": question.id})
 
     if question_existente is not None:
+        if esta_excluido(question_existente):
+            raise HTTPException(
+                status_code=409,
+                detail="Já existe uma pergunta excluída com esse id; restaure-a ou use outro id",
+            )
         raise HTTPException(
             status_code=400, detail="Já existe uma pergunta com esse id"
         )
@@ -174,7 +186,7 @@ def criar_question_na_section(
     responses={404: {"description": QUESTION_NAO_ENCONTRADA}},
 )
 def buscar_question_por_id(question_id: str):
-    question = db.questions.find_one({"_id": question_id})
+    question = db.questions.find_one({"_id": question_id, **ATIVO})
 
     if question is None:
         raise HTTPException(status_code=404, detail=QUESTION_NAO_ENCONTRADA)
@@ -198,12 +210,16 @@ def atualizar_question(
     if question_existente is None:
         raise HTTPException(status_code=404, detail=QUESTION_NAO_ENCONTRADA)
 
+    if esta_excluido(question_existente):
+        raise HTTPException(status_code=409, detail="Restaure a pergunta antes de editá-la")
+
     dados_atualizados = {
         "title": question.title,
         "type": question.type.value,
         "options": [option.model_dump() for option in question.options],
         "compositeFields": question.compositeFields,
         "inputFormat": question.inputFormat,
+        "updatedAt": agora_utc(),
     }
 
     db.questions.update_one({"_id": question_id}, {"$set": dados_atualizados})
@@ -217,9 +233,16 @@ def atualizar_question(
 @router.delete(
     "/questions/{question_id}",
     response_model=MessageOut,
-    summary="Remove uma pergunta",
-    description="Remove a pergunta e o vínculo com sua seção pai.",
-    responses={404: {"description": QUESTION_NAO_ENCONTRADA}},
+    summary="Remove uma pergunta (exclusão lógica)",
+    description=(
+        "Marca a pergunta como excluída. O vínculo com a seção é mantido para permitir "
+        "a restauração; a pergunta some das listagens. Falha se a pergunta for subcampo "
+        "de uma pergunta COMPOSTA ativa."
+    ),
+    responses={
+        404: {"description": QUESTION_NAO_ENCONTRADA},
+        409: {"description": "Pergunta usada por uma pergunta COMPOSTA ativa"},
+    },
 )
 def deletar_question(question_id: str):
     question = db.questions.find_one({"_id": question_id})
@@ -227,16 +250,70 @@ def deletar_question(question_id: str):
     if question is None:
         raise HTTPException(status_code=404, detail=QUESTION_NAO_ENCONTRADA)
 
-    parent_item = question.get("parentItem")
+    if esta_excluido(question):
+        return {"mensagem": "Pergunta removida com sucesso", "id": question_id}
 
-    resultado = db.questions.delete_one({"_id": question_id})
-
-    if resultado.deleted_count == 0:
-        raise HTTPException(status_code=404, detail=QUESTION_NAO_ENCONTRADA)
-
-    if parent_item:
-        db.sections.update_one(
-            {"_id": parent_item}, {"$pull": {"questions": question_id}}
+    composta = db.questions.find_one(
+        {"_id": {"$ne": question_id}, "compositeFields": question_id, **ATIVO}, {"_id": 1}
+    )
+    if composta is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A pergunta é subcampo da pergunta composta ativa {composta['_id']}",
         )
 
+    db.questions.update_one(
+        {"_id": question_id, **ATIVO}, {"$set": campos_exclusao(agora_utc())}
+    )
+
     return {"mensagem": "Pergunta removida com sucesso", "id": question_id}
+
+
+@router.post(
+    "/questions/{question_id}/restore",
+    response_model=MessageOut,
+    summary="Restaura uma pergunta excluída",
+    description=(
+        "Restaura uma pergunta excluída individualmente. Perguntas excluídas junto com "
+        "o formulário só voltam pela restauração do formulário."
+    ),
+    responses={
+        404: {"description": QUESTION_NAO_ENCONTRADA},
+        409: {"description": "Prazo expirado, exclusão em cascata ou pai excluído"},
+    },
+)
+def restaurar_question(question_id: str):
+    question = db.questions.find_one({"_id": question_id})
+
+    if question is None:
+        raise HTTPException(status_code=404, detail=QUESTION_NAO_ENCONTRADA)
+
+    if not esta_excluido(question):
+        return {"mensagem": "Pergunta já está ativa", "id": question_id}
+
+    if question.get("deletedByCascade"):
+        raise HTTPException(
+            status_code=409, detail="Restaure a pergunta pela restauração do formulário"
+        )
+
+    verificar_prazo_restauracao(question)
+
+    section = db.sections.find_one({"questions": question_id}, {"_id": 1})
+    if section is not None:
+        verificar_secao_e_ancestrais_ativos(section["_id"])
+
+    composta = db.questions.find_one({"compositeFields": question_id})
+    if composta is not None and esta_excluido(composta):
+        raise HTTPException(
+            status_code=409, detail="A pergunta composta desta pergunta está excluída"
+        )
+
+    if section is None and composta is None:
+        raise HTTPException(status_code=409, detail="Vínculo original da pergunta não encontrado")
+
+    db.questions.update_one(
+        {"_id": question_id, "deletedAt": question["deletedAt"]},
+        {"$set": campos_restauracao(agora_utc())},
+    )
+
+    return {"mensagem": "Pergunta restaurada com sucesso", "id": question_id}

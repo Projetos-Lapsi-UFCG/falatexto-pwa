@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from typing import Optional
 
 from bson import ObjectId
@@ -8,6 +7,14 @@ from fastapi import APIRouter, HTTPException, Query, status
 from ..database import db
 from ..models import MessageOut
 from ..models.submission import SubmissionCreate, SubmissionListOut, SubmissionOut
+from ..soft_delete import (
+    ATIVO,
+    agora_utc,
+    campos_exclusao,
+    campos_restauracao,
+    esta_excluido,
+    verificar_prazo_restauracao,
+)
 
 router = APIRouter(prefix="/submissions", tags=["submissions"])
 
@@ -27,8 +34,11 @@ SUBMISSION_NAO_ENCONTRADA = "Submissão não encontrada"
     ),
 )
 def criar_submission(submission: SubmissionCreate):
+    if db.forms.find_one({"_id": submission.formId, "deletedAt": {"$ne": None}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="O formulário desta submissão está excluído")
+
     nova_submission = submission.model_dump()
-    nova_submission["submittedAt"] = datetime.now(timezone.utc)
+    nova_submission["submittedAt"] = agora_utc()
 
     resultado = db.submissions.insert_one(nova_submission)
 
@@ -49,8 +59,9 @@ def listar_submissions(
         None, alias="status", description="Filtra por status (draft ou completed)"
     ),
     limit: int = Query(100, ge=1, le=500),
+    include_deleted: bool = Query(False, description="Inclui submissões excluídas"),
 ):
-    filtro = {}
+    filtro = {} if include_deleted else dict(ATIVO)
     if formId is not None:
         filtro["formId"] = formId
     if entity is not None:
@@ -79,7 +90,7 @@ def buscar_submission_por_id(submission_id: str):
     except InvalidId:
         raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
 
-    submission = db.submissions.find_one({"_id": object_id})
+    submission = db.submissions.find_one({"_id": object_id, **ATIVO})
 
     if submission is None:
         raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
@@ -88,21 +99,62 @@ def buscar_submission_por_id(submission_id: str):
     return submission
 
 
-@router.delete(
-    "/{submission_id}",
-    response_model=MessageOut,
-    summary="Remove uma submissão",
-    responses={404: {"description": SUBMISSION_NAO_ENCONTRADA}},
-)
-def deletar_submission(submission_id: str):
+def _object_id(submission_id: str) -> ObjectId:
     try:
-        object_id = ObjectId(submission_id)
+        return ObjectId(submission_id)
     except InvalidId:
         raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
 
-    resultado = db.submissions.delete_one({"_id": object_id})
 
-    if resultado.deleted_count == 0:
+@router.delete(
+    "/{submission_id}",
+    response_model=MessageOut,
+    summary="Remove uma submissão (exclusão lógica)",
+    description=(
+        "Marca a submissão como excluída. Ela pode ser restaurada até `purgeAt`; "
+        "depois disso o MongoDB a apaga definitivamente (índice TTL)."
+    ),
+    responses={404: {"description": SUBMISSION_NAO_ENCONTRADA}},
+)
+def deletar_submission(submission_id: str):
+    object_id = _object_id(submission_id)
+    submission = db.submissions.find_one({"_id": object_id})
+
+    if submission is None:
         raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
 
+    if not esta_excluido(submission):
+        db.submissions.update_one(
+            {"_id": object_id, **ATIVO}, {"$set": campos_exclusao(agora_utc())}
+        )
+
     return {"mensagem": "Submissão removida com sucesso", "id": submission_id}
+
+
+@router.post(
+    "/{submission_id}/restore",
+    response_model=MessageOut,
+    summary="Restaura uma submissão excluída",
+    responses={
+        404: {"description": SUBMISSION_NAO_ENCONTRADA},
+        409: {"description": "Prazo de restauração expirado"},
+    },
+)
+def restaurar_submission(submission_id: str):
+    object_id = _object_id(submission_id)
+    submission = db.submissions.find_one({"_id": object_id})
+
+    if submission is None:
+        raise HTTPException(status_code=404, detail=SUBMISSION_NAO_ENCONTRADA)
+
+    if not esta_excluido(submission):
+        return {"mensagem": "Submissão já está ativa", "id": submission_id}
+
+    verificar_prazo_restauracao(submission)
+
+    db.submissions.update_one(
+        {"_id": object_id, "deletedAt": submission["deletedAt"]},
+        {"$set": campos_restauracao(agora_utc())},
+    )
+
+    return {"mensagem": "Submissão restaurada com sucesso", "id": submission_id}
