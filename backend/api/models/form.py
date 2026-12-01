@@ -2,6 +2,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .soft_delete import SoftDeleteOut
 
 class FormMetadata(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -108,7 +109,7 @@ class FormUpdate(FormBase):
     )
 
 
-class FormSummaryOut(BaseModel):
+class FormSummaryOut(SoftDeleteOut):
     """Representação resumida de um formulário, usada na listagem."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -119,7 +120,7 @@ class FormSummaryOut(BaseModel):
     questionCount: int
 
 
-class FormOut(BaseModel):
+class FormOut(SoftDeleteOut):
     """Representação completa de um formulário."""
 
     model_config = ConfigDict(populate_by_name=True)

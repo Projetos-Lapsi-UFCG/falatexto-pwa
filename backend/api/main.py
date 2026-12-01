@@ -1,7 +1,10 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGINS
+from .database import criar_indices
 from .routers import assis_chat, forms, sections, questions, submissions, vision
 
 DESCRIPTION = """
@@ -49,7 +52,14 @@ tags_metadata = [
     },
 ]
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    criar_indices()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Fala-Texto API",
     description=DESCRIPTION,
     version="1.0.0",

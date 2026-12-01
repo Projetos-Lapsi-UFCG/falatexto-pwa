@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .soft_delete import SoftDeleteOut
+
 AnswerValue = Union[str, int, float, bool, List[str], None]
 
 SUBMISSION_EXAMPLE = {
@@ -52,7 +54,7 @@ class SubmissionCreate(SubmissionBase):
     )
 
 
-class SubmissionOut(SubmissionBase):
+class SubmissionOut(SoftDeleteOut, SubmissionBase):
     """Representação completa de uma submissão (formulário preenchido)."""
 
     model_config = ConfigDict(populate_by_name=True)

@@ -2,15 +2,26 @@ services:
   database:
     image: mongo:latest
     container_name: assis_mongo
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "27017:27017"
     environment:
       MONGO_INITDB_DATABASE: assis_db
     volumes:
+      - ./scripts/init-replica-set.js:/docker-entrypoint-initdb.d/00-init-replica-set.js:ro
       - ./scripts/init-db.js:/docker-entrypoint-initdb.d/init-db.js:ro
       - mongo_data:/data/db
     networks:
       - falatexto-network
+    # Transações (usadas pelo soft delete) exigem replica set. Num volume novo, o
+    # init-replica-set.js o inicia antes do seed; num volume existente, o healthcheck.
+    # Os clientes usam directConnection=true (o membro é anunciado como localhost).
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]}) }; if (!db.hello().isWritablePrimary) quit(1)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
 
   api:
     build: .
@@ -18,9 +29,10 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      - database
+      database:
+        condition: service_healthy
     environment:
-      MONGO_URI: mongodb://database:27017
+      MONGO_URI: mongodb://database:27017/?directConnection=true
       MONGO_DB_NAME: assis_db
     networks:
       - falatexto-network

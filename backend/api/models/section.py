@@ -2,6 +2,7 @@ from typing import List
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 
+from .soft_delete import SoftDeleteOut
 
 class SectionBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -84,7 +85,7 @@ class SectionUpdate(SectionBase):
     )
 
 
-class SectionOut(BaseModel):
+class SectionOut(SoftDeleteOut):
     """Representação completa de uma seção."""
 
     model_config = ConfigDict(populate_by_name=True)
