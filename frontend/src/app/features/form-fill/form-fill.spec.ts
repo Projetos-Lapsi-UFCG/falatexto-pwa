@@ -18,7 +18,12 @@ describe('FormFillComponent', () => {
         provideToastr(),
         {
           provide: ActivatedRoute,
-          useValue: { snapshot: { paramMap: convertToParamMap({ id: 'form_001' }) } },
+          useValue: {
+            snapshot: {
+              paramMap: convertToParamMap({ id: 'form_001' }),
+              queryParamMap: convertToParamMap({}),
+            },
+          },
         },
       ],
     }).compileComponents();

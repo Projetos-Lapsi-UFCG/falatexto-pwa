@@ -244,6 +244,7 @@
     }
   },
   "FORM_DETAIL": {
+    "AI_FILL_BTN": "Rellenar con IA",
     "BACK": "Dashboard",
     "SUBMISSIONS_BTN": "Formularios enviados",
     "LOADING": "Cargando formulario...",

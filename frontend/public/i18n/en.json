@@ -245,6 +245,7 @@
   },
   "FORM_DETAIL": {
     "BACK": "Dashboard",
+    "AI_FILL_BTN": "Fill with AI",
     "SUBMISSIONS_BTN": "Submitted forms",
     "LOADING": "Loading form...",
     "NOT_FOUND_TITLE": "Form not found",
