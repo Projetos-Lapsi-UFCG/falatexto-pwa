@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, forkJoin, of } from 'rxjs';
+import { Observable, forkJoin, of, throwError } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
 import { API_BASE_URL } from '../config/api.config';
 import { Form, Section } from '../models/form.model';
@@ -13,6 +13,7 @@ import {
   BackendSectionOut,
 } from '../models/backend-form.model';
 import { MappedSection, mapFormFromBackend, mapFormToBackend, slugify, toBackendFormId } from './form-mapper';
+import { FIXED_FORMS, getFixedForm, isFixedFormId } from '../data/fixed-forms';
 
 /** Forma crua de um DTO `*Out` como o backend realmente serializa: id como `_id`
  *  (FastAPI serializa por alias por padrão — ver nota no topo de backend-form.model.ts). */
@@ -51,11 +52,19 @@ interface QuestionListResponse {
 export class FormApiService {
   private readonly http = inject(HttpClient);
 
-  /** Lista resumida de forms (GET /forms não retorna sections/questions). */
+  /**
+   * Lista resumida de forms (GET /forms não retorna sections/questions).
+   * Os formulários fixos (core/data/fixed-forms.ts) vêm sempre primeiro.
+   */
   listForms(): Observable<Form[]> {
     return this.http
       .get<FormListResponse>(`${API_BASE_URL}/forms`)
-      .pipe(map(res => res.forms.map(f => this.summaryToForm(normalizeId<BackendFormSummary>(f)))));
+      .pipe(
+        map(res => [
+          ...FIXED_FORMS,
+          ...res.forms.map(f => this.summaryToForm(normalizeId<BackendFormSummary>(f))),
+        ])
+      );
   }
 
   /** Filtro client-side por nome — não há endpoint de busca no backend. */
@@ -76,6 +85,11 @@ export class FormApiService {
    * existir no backend (ver nota em form-mapper.ts sobre a mesma lacuna).
    */
   getFormById(id: string): Observable<Form> {
+    const fixedForm = getFixedForm(id);
+    if (fixedForm) {
+      return of(fixedForm);
+    }
+
     return this.http.get<Raw<BackendFormOut>>(`${API_BASE_URL}/forms/${id}`).pipe(
       map(normalizeId<BackendFormOut>),
       switchMap(form =>
@@ -154,8 +168,11 @@ export class FormApiService {
     );
   }
 
-  /** Remove um formulário existente. */
+  /** Remove um formulário existente. Formulários fixos não podem ser removidos. */
   deleteForm(id: string): Observable<void> {
+    if (isFixedFormId(id)) {
+      return throwError(() => new Error(`O formulário fixo "${id}" não pode ser excluído.`));
+    }
     return this.http.delete<void>(`${API_BASE_URL}/forms/${id}`);
   }
 

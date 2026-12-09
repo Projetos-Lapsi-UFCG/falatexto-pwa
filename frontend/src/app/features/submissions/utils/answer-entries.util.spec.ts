@@ -72,6 +72,36 @@ describe('buildAnswerEntries', () => {
     ]);
   });
 
+  it('lists a free-text checkbox option as "Label: text" with the checked options', () => {
+    const withOther: Form = {
+      ...form,
+      sections: [
+        {
+          id: 'sec_2',
+          name: 'Segurança',
+          questions: [
+            {
+              id: 'q_seg',
+              label: 'Verificação',
+              type: 'checkbox_group',
+              options: [
+                { id: 'seg_a', label: 'Montagem' },
+                { id: 'seg_outro', label: 'Outro', freeText: true },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(buildAnswerEntries(withOther, { seg_outro: ' Oxímetro ' }, { seg_a: true })).toEqual([
+      { key: 'q_seg', label: 'Verificação', value: ['Montagem', 'Outro: Oxímetro'] },
+    ]);
+    expect(buildAnswerEntries(withOther, { seg_outro: 'Só texto' }, {})).toEqual([
+      { key: 'q_seg', label: 'Verificação', value: ['Outro: Só texto'] },
+    ]);
+  });
+
   it('still lists every answer when the form is not available', () => {
     const entries = buildAnswerEntries(null, { q_nome: 'Ana' }, { rosa_1: true });
     expect(entries.map(e => e.key)).toEqual(['q_nome', 'rosa_1']);
