@@ -25,6 +25,7 @@ import {
 } from '../../core/services/streaming-dictation.service';
 import { VisionApiService } from '../../core/services/vision-api.service';
 import { Form, QuestionField, Section } from '../../core/models/form.model';
+import { SubmissionCreate } from '../../core/models/backend-form.model';
 
 export type AiDictationStatus = 'idle' | 'connecting' | 'listening' | 'stopped';
 
@@ -69,6 +70,14 @@ export class FormFillComponent implements OnInit, OnDestroy {
   answers: Record<string, string> = {};
   checkboxAnswers: Record<string, boolean> = {};
 
+  /** Só é enviado quando o form tem `collectsPatientData` (etapa inicial). */
+  patientData = {
+    name: '',
+    birthDate: '',
+    record: '',
+    room: '',
+  };
+
   closingData = {
     date: '',
     responsible: '',
@@ -91,8 +100,35 @@ export class FormFillComponent implements OnInit, OnDestroy {
   private lastExtractedText = '';
   private pendingTranscript: string | null = null;
 
+  /**
+   * Etapas: [dados do paciente, se o form pedir] + uma por seção + conclusão.
+   * `sectionOffset` é quantas etapas vêm antes da primeira seção.
+   */
+  get sectionOffset(): number {
+    return this.form?.collectsPatientData ? 1 : 0;
+  }
+
+  get sectionCount(): number {
+    return this.form?.sections?.length ?? 0;
+  }
+
   get totalSteps(): number {
-    return 1 + (this.form?.sections?.length ?? 0);
+    return this.sectionOffset + this.sectionCount + 1;
+  }
+
+  get isPatientStep(): boolean {
+    return this.sectionOffset === 1 && this.currentStep === 0;
+  }
+
+  /** Índice da seção exibida na etapa atual, ou -1 se a etapa não é de seção. */
+  get currentSectionIndex(): number {
+    const index = this.currentStep - this.sectionOffset;
+    return index >= 0 && index < this.sectionCount ? index : -1;
+  }
+
+  get currentSection(): Section | null {
+    const index = this.currentSectionIndex;
+    return index >= 0 ? this.form!.sections![index] : null;
   }
 
   ngOnInit(): void {
@@ -239,12 +275,16 @@ export class FormFillComponent implements OnInit, OnDestroy {
       this.aiStatus = 'stopped';
     }
 
-    const dados = {
+    const dados: SubmissionCreate = {
       formId: this.form.id,
       answers: this.answers,
       checkboxAnswers: this.checkboxAnswers,
       closingData: this.closingData,
     };
+    if (this.form.collectsPatientData) {
+      dados.formName = this.form.name;
+      dados.patientData = this.patientData;
+    }
 
     this.enviando = true;
 
@@ -325,7 +365,8 @@ export class FormFillComponent implements OnInit, OnDestroy {
         secoes: this.form.sections ?? [],
         respostas_atuais: this.answers,
         checkbox_atuais: this.checkboxAnswers,
-        etapa_atual: this.currentStep,
+        // O vision-engine espera o índice da seção (não da etapa da tela).
+        etapa_atual: Math.max(this.currentSectionIndex, 0),
         data_atual: todayIso,
       })
       .subscribe({
@@ -394,23 +435,17 @@ export class FormFillComponent implements OnInit, OnDestroy {
   }
 
   private evaluateAutoAdvance(): void {
-    if (!this.autoAdvance || !this.form?.sections) return;
-    if (this.currentStep >= this.form.sections.length) return;
-
-    const currentSection = this.form.sections[this.currentStep];
-    if (!this.isSectionComplete(currentSection)) return;
+    if (!this.autoAdvance) return;
+    const currentSection = this.currentSection;
+    if (!currentSection || !this.isSectionComplete(currentSection)) return;
 
     if (this.autoAdvanceTimer) {
       clearTimeout(this.autoAdvanceTimer);
     }
 
     this.autoAdvanceTimer = setTimeout(() => {
-      if (
-        this.autoAdvance &&
-        this.form?.sections &&
-        this.currentStep < this.form.sections.length &&
-        this.isSectionComplete(this.form.sections[this.currentStep])
-      ) {
+      const section = this.currentSection;
+      if (this.autoAdvance && section && this.isSectionComplete(section)) {
         this.nextStep();
         this.cdr.markForCheck();
       }
@@ -434,7 +469,9 @@ export class FormFillComponent implements OnInit, OnDestroy {
         return Boolean(this.answers[q.id]?.trim());
 
       case 'checkbox_group':
-        return (q.options ?? []).some(opt => Boolean(this.checkboxAnswers[opt.id]));
+        return (q.options ?? []).some(opt =>
+          opt.freeText ? Boolean(this.answers[opt.id]?.trim()) : Boolean(this.checkboxAnswers[opt.id])
+        );
 
       case 'radio_with_fields': {
         const hasChoice = Boolean(this.answers[q.id]?.trim());

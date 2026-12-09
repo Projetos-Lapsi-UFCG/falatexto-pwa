@@ -112,15 +112,17 @@
             <button mat-raised-button color="primary" (click)="openFillDialog()" class="fill-cta-btn">
               {{ 'FORM_DETAIL.FILL_CTA' | translate }}
             </button>
-            <button
-              mat-raised-button
-              [disabled]="deleting"
-              (click)="deleteForm()"
-              class="delete-btn"
-            >
-              <ng-icon name="lucideTrash2" size="16" />
-              {{ 'FORM_DETAIL.DELETE_BTN' | translate }}
-            </button>
+            @if (!form.fixed) {
+              <button
+                mat-raised-button
+                [disabled]="deleting"
+                (click)="deleteForm()"
+                class="delete-btn"
+              >
+                <ng-icon name="lucideTrash2" size="16" />
+                {{ 'FORM_DETAIL.DELETE_BTN' | translate }}
+              </button>
+            }
           </div>
           <p class="fill-cta-hint">{{ 'FORM_DETAIL.FILL_CTA_HINT' | translate }}</p>
         </div>

@@ -19,3 +19,6 @@ nohup.out
 *.prod.yaml
 
 CONTEXT.md
+
+# PDF de referência do formulário fixo (não subir para o GitHub)
+/LISTA DE VERIFICAÇÃO DA CIRURGIA SEGURA*.pdf
