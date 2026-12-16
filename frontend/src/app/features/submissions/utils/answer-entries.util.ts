@@ -19,7 +19,8 @@ const BOOLEAN_VALUES: Record<string, unknown> = {
  *   (ex.: "solteiro_1") → exibe o rótulo da opção ("Solteiro").
  * - checkbox_group: o form-fill grava um boolean por opção em checkboxAnswers
  *   (ex.: { perto_0: true, rosa_1: true }) → agrupa numa única entrada com o
- *   texto da pergunta e a lista das opções marcadas ("Perto, Rosa").
+ *   texto da pergunta e a lista das opções marcadas ("Perto, Rosa"). Opções
+ *   `freeText` (ex.: "Outro:") ficam em answers e entram como "Outro: texto".
  * - boolean / boolean_na: "sim"/"nao"/"na" → Sim / Não / Não se aplica.
  * - text_group: uma entrada por campo do grupo, como antes.
  * - demais (text/date/number): o valor como está.
@@ -81,11 +82,19 @@ function entriesForQuestion(
       return [];
 
     case 'checkbox_group': {
-      const answered = options.some(o => o.id in checkboxMap);
+      const answered = options.some(o => (o.freeText ? has(o.id) : o.id in checkboxMap));
       if (!answered) return [];
 
       const selected: string[] = [];
       for (const option of options) {
+        if (option.freeText) {
+          // Campo de texto livre (ex.: "Outro:") — entra na lista como "Outro: texto".
+          const text = has(option.id) ? take(option.id) : undefined;
+          if (typeof text === 'string' && text.trim()) {
+            selected.push(`${option.label}: ${text.trim()}`);
+          }
+          continue;
+        }
         usedCheckboxKeys.add(option.id);
         const complementKey = `${option.id}_complement`;
         const complement = has(complementKey) ? take(complementKey) : undefined;

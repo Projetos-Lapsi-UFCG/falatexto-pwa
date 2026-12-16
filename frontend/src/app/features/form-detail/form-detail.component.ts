@@ -121,7 +121,7 @@ export class FormDetailComponent implements OnInit {
   }
 
   deleteForm(): void {
-    if (!this.form || this.deleting) return;
+    if (!this.form || this.form.fixed || this.deleting) return;
 
     const confirmado = confirm(
       this.translate.instant('FORM_DETAIL.DELETE_CONFIRM', { name: this.form.name })

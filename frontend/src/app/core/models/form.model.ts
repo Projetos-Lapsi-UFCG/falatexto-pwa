@@ -7,6 +7,11 @@ export interface FieldOption {
   hasComplement?: boolean;
   complementLabel?: string;
   complementType?: 'text' | 'number'; // tipo do campo complementar
+  /**
+   * Só em checkbox_group: em vez de um checkbox, a opção vira um campo de
+   * texto livre (ex.: "Outro:"), respondido em answers[option.id].
+   */
+  freeText?: boolean;
 }
 
 /**
@@ -49,4 +54,8 @@ export interface Form {
   type?: 'template' | 'manual';
   inputMethod?: 'dictate' | 'upload' | 'camera';
   sections?: Section[];
+  /** Formulário fixo do app (ver core/data/fixed-forms.ts): não pode ser excluído. */
+  fixed?: boolean;
+  /** Abre o preenchimento com uma etapa de dados do paciente (nome, nascimento, prontuário, sala). */
+  collectsPatientData?: boolean;
 }

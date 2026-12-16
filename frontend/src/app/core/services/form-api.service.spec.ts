@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { FormApiService } from './form-api.service';
 import { API_BASE_URL } from '../config/api.config';
+import { CIRURGIA_SEGURA_FORM, FIXED_FORMS } from '../data/fixed-forms';
 
 describe('FormApiService', () => {
   let service: FormApiService;
@@ -36,8 +37,25 @@ describe('FormApiService', () => {
     });
 
     expect(result).toEqual([
+      ...FIXED_FORMS,
       { id: 'form_001', name: 'Protocolo de Cirurgia Cardíaca', questions: 3, entity: '', createdAt: expect.any(String) },
     ]);
+  });
+
+  it('getFormById() returns a fixed form locally, without calling the API', () => {
+    let result: any;
+    service.getFormById(CIRURGIA_SEGURA_FORM.id).subscribe(form => (result = form));
+
+    httpMock.expectNone(() => true);
+    expect(result).toBe(CIRURGIA_SEGURA_FORM);
+  });
+
+  it('deleteForm() refuses to delete a fixed form, without calling the API', () => {
+    let error: unknown;
+    service.deleteForm(CIRURGIA_SEGURA_FORM.id).subscribe({ error: e => (error = e) });
+
+    httpMock.expectNone(() => true);
+    expect(error).toBeInstanceOf(Error);
   });
 
   it('getFormById() assembles a full Form from the form/sections/questions chain', () => {

@@ -78,12 +78,45 @@
     </div>
   }
 
-  <!-- Etapas das seções -->
-  @if (currentStep < (form?.sections?.length ?? 0)) {
+  <!-- Etapa inicial — Dados do paciente (só em forms com collectsPatientData) -->
+  @if (!loading && form && isPatientStep) {
     <div class="fill-content">
-      <h2>{{ form?.sections?.[currentStep]?.name }}</h2>
+      <h2>Dados do paciente</h2>
 
-      @for (question of form?.sections?.[currentStep]?.questions ?? []; track question.id) {
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>Paciente</mat-label>
+        <input matInput [(ngModel)]="patientData.name" placeholder="Nome do paciente" />
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>Data de nascimento</mat-label>
+        <input matInput type="date" [(ngModel)]="patientData.birthDate" />
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>Prontuário</mat-label>
+        <input matInput [(ngModel)]="patientData.record" />
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>Sala</mat-label>
+        <input matInput [(ngModel)]="patientData.room" />
+      </mat-form-field>
+    </div>
+
+    <div class="fill-footer">
+      <button mat-raised-button color="primary" (click)="nextStep()" class="next-btn">
+        Próximo
+      </button>
+    </div>
+  }
+
+  <!-- Etapas das seções -->
+  @if (currentSection; as section) {
+    <div class="fill-content">
+      <h2>{{ section.name }}</h2>
+
+      @for (question of section.questions; track question.id) {
 
         <!-- divider: título separador de seção -->
         @if (question.type === 'divider') {
@@ -109,6 +142,12 @@
             @if (question.type === 'checkbox_group') {
               <div class="checkbox-list">
                 @for (option of question.options ?? []; track option.id) {
+                  @if (option.freeText) {
+                    <mat-form-field appearance="outline" class="full-width complement-field">
+                      <mat-label>{{ option.label }}</mat-label>
+                      <textarea matInput [(ngModel)]="answers[option.id]" rows="2"></textarea>
+                    </mat-form-field>
+                  } @else {
                   <div class="checkbox-item">
                     <mat-checkbox
                       [(ngModel)]="checkboxAnswers[option.id]"
@@ -122,6 +161,7 @@
                       </mat-form-field>
                     }
                   </div>
+                  }
                 }
               </div>
             }
@@ -251,13 +291,13 @@
       <h2>Conclusão</h2>
 
       <mat-form-field appearance="outline" class="full-width">
-        <mat-label>Data</mat-label>
-        <input matInput type="date" [(ngModel)]="closingData.date" />
+        <mat-label>Responsável</mat-label>
+        <input matInput [(ngModel)]="closingData.responsible" placeholder="Nome do responsável" />
       </mat-form-field>
 
       <mat-form-field appearance="outline" class="full-width">
-        <mat-label>Responsável</mat-label>
-        <input matInput [(ngModel)]="closingData.responsible" placeholder="Nome do responsável" />
+        <mat-label>Data</mat-label>
+        <input matInput type="date" [(ngModel)]="closingData.date" />
       </mat-form-field>
     </div>
 
