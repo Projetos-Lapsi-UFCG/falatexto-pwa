@@ -642,14 +642,25 @@ def _normalizar_texto_chave(texto: str) -> str:
     return re.sub(r"[^a-z0-9]", "", texto.lower().strip())
 
 
+def _extrair_numero_limpo(valor: str) -> str:
+    match = re.search(r"[-+]?\d+(?:[.,]\d+)?", valor.strip())
+    if not match:
+        return valor.strip()
+    return match.group(0).replace(",", ".")
+
+
 def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, Any]:
     estrutura_resumida = []
+    multi_choice_types = {"checkbox_group", "checkbox", "multipla", "multiple", "checkbox_list"}
     valid_question_types: Dict[str, str] = {}
+    valid_question_labels: Dict[str, str] = {}
     valid_radio_options: Dict[str, Dict[str, str]] = {}
     valid_checkbox_by_id: set[str] = set()
     valid_checkbox_by_label: Dict[str, str] = {}
+    valid_checkbox_by_question: Dict[str, Dict[str, str]] = {}
     valid_complement_keys: set[str] = set()
     valid_subfield_ids: set[str] = set()
+    ja_preenchidas_outras_secoes: set[str] = set()
 
     for idx, sec in enumerate(req.secoes):
         perguntas_prompt = []
@@ -660,10 +671,21 @@ def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, 
             if not q_id or q_type == "divider":
                 continue
 
-            valid_question_types[q_id] = q_type
+            q_type_norm = q_type.lower().strip()
+            valid_question_types[q_id] = q_type_norm
+            valid_question_labels[q_id] = q_label.lower()
+
+            if (
+                idx != req.etapa_atual
+                and q_id in req.respostas_atuais
+                and req.respostas_atuais[q_id] is not None
+                and str(req.respostas_atuais[q_id]).strip() != ""
+            ):
+                ja_preenchidas_outras_secoes.add(q_id)
+
             opcoes_prompt = []
 
-            if q_type in ("radio_group", "radio_with_fields"):
+            if q_type_norm in ("radio_group", "radio_with_fields"):
                 valid_radio_options[q_id] = {}
 
             for opt in q.get("options") or []:
@@ -672,20 +694,25 @@ def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, 
                 has_comp = bool(opt.get("hasComplement", False))
                 comp_label = opt.get("complementLabel")
 
-                if q_type in ("radio_group", "radio_with_fields"):
+                if q_type_norm in ("radio_group", "radio_with_fields"):
                     if has_comp:
                         valid_subfield_ids.add(opt_id)
                     else:
                         valid_radio_options[q_id][opt_id] = opt_id
                         if opt_label:
                             valid_radio_options[q_id][_normalizar_texto_chave(opt_label)] = opt_id
-                elif q_type == "checkbox_group":
+                elif q_type_norm in multi_choice_types:
                     valid_checkbox_by_id.add(opt_id)
+                    valid_checkbox_by_question.setdefault(q_id, {})
+                    if opt_id:
+                        valid_checkbox_by_question[q_id][_normalizar_texto_chave(opt_id)] = opt_id
                     if opt_label:
-                        valid_checkbox_by_label[_normalizar_texto_chave(opt_label)] = opt_id
+                        norm_lbl = _normalizar_texto_chave(opt_label)
+                        valid_checkbox_by_label[norm_lbl] = opt_id
+                        valid_checkbox_by_question[q_id][norm_lbl] = opt_id
                     if has_comp:
                         valid_complement_keys.add(f"{opt_id}_complement")
-                elif q_type == "text_group":
+                elif q_type_norm == "text_group":
                     valid_subfield_ids.add(opt_id)
 
                 opcoes_prompt.append({
@@ -698,7 +725,7 @@ def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, 
             perguntas_prompt.append({
                 "id": q_id,
                 "label": q_label,
-                "type": q_type,
+                "type": q_type_norm,
                 "options": opcoes_prompt,
             })
 
@@ -707,27 +734,32 @@ def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, 
             "secao_nome": sec.get("name", f"Seção {idx + 1}"),
             "perguntas": perguntas_prompt,
         })
+    data_ref = req.data_atual or datetime.now().strftime("%Y-%m-%d")
 
     prompt_sistema = f"""
 Você é um assistente clínico especialista em preencher formulários estruturados a partir de ditado por voz em tempo real.
-Data de referência hoje: {req.data_atual or datetime.now().strftime("%Y-%m-%d")}.
+Data de referência hoje: {data_ref}.
 
 Analise a transcrição falada pelo usuário e mapeie APENAS as informações explicitamente mencionadas para os campos correspondentes do formulário "{req.formulario_nome}".
-Dê atenção especial à seção atual (secao_index = {req.etapa_atual}), mas também preencha perguntas de outras seções se o usuário já tiver mencionado essas informações.
+Dê atenção especial à seção atual (secao_index = {req.etapa_atual}), mas também preencha perguntas ainda não respondidas de outras seções se o usuário já tiver mencionado essas informações.
 
 REGRAS ESTRITAS POR TIPO DE PERGUNTA ("type"):
 1. "boolean": em "answers", use "<question.id>": "sim" ou "nao".
 2. "boolean_na": em "answers", use "<question.id>": "sim", "nao" ou "na" (para não se aplica).
-3. "text": em "answers", use "<question.id>": "<texto extraído>".
-4. "number": em "answers", use "<question.id>": "<número em string, ex: '75' ou '38.5'>".
-5. "date": em "answers", use "<question.id>": "YYYY-MM-DD".
+3. "text": em "answers", use "<question.id>": "<texto extraído>". Se o campo for de nome de pessoa, escreva o nome completo mencionado com capitalização adequada (ex.: "João Silva Santos"); NUNCA invente sobrenomes ou nomes do meio não ditos.
+4. "number": em "answers", use "<question.id>": "<apenas o número puro em string, ex: '22', '75' ou '38.5'>". Nunca inclua unidades como "anos", "anos de idade", "kg" ou similares.
+5. "date": em "answers", use "<question.id>": "YYYY-MM-DD" (ano com 4 dígitos, mês e dia com 2 dígitos, ex.: "1990-03-15"). Se houver campo de data de conclusão ou encerramento no formulário e a fala mencionar data de conclusão/encerramento/finalização, preencha esse campo em "answers" com "YYYY-MM-DD".
 6. "radio_group": em "answers", use "<question.id>": "<option.id exato da opção escolhida>".
-7. "checkbox_group": em "checkboxAnswers", use "<option.id>": true para cada opção marcada. Se a opção tiver "hasComplement": true e houver detalhe falado, preencha também em "answers": "<option.id>_complement": "<detalhe>".
+7. "checkbox_group" / múltipla escolha: em "checkboxAnswers", use "<option.id>": true para cada opção marcada. Se a opção tiver "hasComplement": true e houver detalhe falado, preencha também em "answers": "<option.id>_complement": "<detalhe>".
 8. "radio_with_fields": para opções sem complemento ("hasComplement": false), use em "answers": "<question.id>": "<option.id>". Para opções com complemento ("hasComplement": true), use em "answers": "<option.id>": "<valor>".
-9. "text_group": para cada subcampo em "options", use em "answers": "<option.id>": "<valor>".
-10. Encerramento ("closingData"): se o usuário mencionar data de encerramento/atendimento ou nome do responsável ("responsável ..."), preencha "closingData": {{"date": "YYYY-MM-DD", "responsible": "<nome>"}}.
+9. "text_group": para cada subcampo em "options", use em "answers": "<option.id>": "<valor>". Para subcampos de nome de pessoa, preencha o nome completo falado com capitalização adequada, sem inventar sobrenomes ausentes.
+10. Encerramento ("closingData"): se o usuário mencionar data de encerramento/conclusão/atendimento ou nome do responsável ("responsável ..."), preencha "closingData": {{"date": "YYYY-MM-DD", "responsible": "<nome completo>"}}.
 
-REGRAS ANTI-ALUCINAÇÃO:
+REGRAS DE FORMATAÇÃO E ANTI-ALUCINAÇÃO:
+- Datas: converta qualquer data falada ou numérica (ex.: "15 de março de 1990", "15/03/90", "2024-11-05") para o formato estrito "YYYY-MM-DD". Se o ano não for mencionado na fala, não invente o ano.
+- Idade e números: para idade ou campos numéricos, retorne apenas o número (ex.: "22 anos de idade" -> "22").
+- Nomes de pessoas: preencha sempre com o nome completo falado (ex.: prenome + sobrenomes ditos) com capitalização padrão em português, mas NUNCA adicione sobrenomes ou partes do nome que não tenham sido ditas.
+- Seções anteriores (secao_index != etapa_atual): NÃO altere campos que já estejam preenchidos em "respostas_atuais" ou "checkbox_atuais".
 - NÃO invente respostas para perguntas que ainda não foram ditas na transcrição.
 - Mantenha respostas já preenchidas em "respostas_atuais" a menos que o usuário corrija explicitamente.
 - Responda APENAS com JSON válido no formato exato:
@@ -779,8 +811,28 @@ REGRAS ANTI-ALUCINAÇÃO:
     raw_closing = dados.get("closingData") if isinstance(dados.get("closingData"), dict) else {}
 
     clean_answers: Dict[str, str] = {}
+    clean_checkboxes: Dict[str, bool] = {}
+
     for k, v in raw_answers.items():
-        if v is None or isinstance(v, (dict, list)):
+        if v is None:
+            continue
+        if k in ja_preenchidas_outras_secoes:
+            continue
+        if isinstance(v, (dict, list)):
+            if isinstance(v, list) and k in valid_checkbox_by_question:
+                mapa_q = valid_checkbox_by_question[k]
+                for item in v:
+                    if item is None:
+                        continue
+                    s_item = str(item).strip()
+                    if s_item in valid_checkbox_by_id:
+                        clean_checkboxes[s_item] = True
+                    else:
+                        norm_i = _normalizar_texto_chave(s_item)
+                        if norm_i in mapa_q:
+                            clean_checkboxes[mapa_q[norm_i]] = True
+                        elif norm_i in valid_checkbox_by_label:
+                            clean_checkboxes[valid_checkbox_by_label[norm_i]] = True
             continue
         val_str = str(v).strip()
         if not val_str:
@@ -804,12 +856,13 @@ REGRAS ANTI-ALUCINAÇÃO:
                     norm_opt = _normalizar_texto_chave(val_str)
                     if norm_opt in opts_map:
                         clean_answers[k] = opts_map[norm_opt]
+            elif q_type == "number" or re.search(r"\bidade\b", valid_question_labels.get(k, "")):
+                clean_answers[k] = _extrair_numero_limpo(val_str)
             else:
                 clean_answers[k] = val_str
         elif k in valid_complement_keys or k in valid_subfield_ids:
             clean_answers[k] = val_str
 
-    clean_checkboxes: Dict[str, bool] = {}
     for k, v in raw_checkboxes.items():
         marcado = v is True or (isinstance(v, str) and _normalizar_texto_chave(v) in ("true", "sim", "1"))
         if not marcado:
