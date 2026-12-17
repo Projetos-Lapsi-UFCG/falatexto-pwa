@@ -817,7 +817,7 @@ def _executar_extracao_formulario(req: PreencherFormularioRequest) -> Dict[str, 
             "secao_nome": sec.get("name", f"Seção {idx + 1}"),
             "perguntas": perguntas_prompt,
         })
-    data_ref = req.data_atual or datetime.now().strftime("%d/%m/%Y")
+    data_ref = req.data_atual or datetime.now().strftime("%Y-%m-%d")
 
     prompt_sistema = f"""
 Você é um assistente clínico especialista em preencher formulários estruturados a partir de ditado por voz em tempo real.
@@ -831,15 +831,15 @@ REGRAS ESTRITAS POR TIPO DE PERGUNTA ("type"):
 2. "boolean_na": em "answers", use "<question.id>": "sim", "nao" ou "na" (para não se aplica).
 3. "text": em "answers", use "<question.id>": "<texto extraído>". Se o campo for de nome de pessoa, escreva o nome completo mencionado com capitalização adequada (ex.: "João Silva Santos"); NUNCA invente sobrenomes ou nomes do meio não ditos.
 4. "number": em "answers", use "<question.id>": "<apenas o número puro em string, ex: '22', '75' ou '38.5'>". Nunca inclua unidades como "anos", "anos de idade", "kg" ou similares.
-5. "date": em "answers", use "<question.id>": "dd/mm/aaaa" (sempre com dia e mês em 2 dígitos e ano em 4 dígitos, ex.: "15/03/1990"). Se houver campo de data de conclusão ou encerramento no formulário e a fala mencionar data de conclusão/encerramento/finalização, preencha esse campo em "answers" com "dd/mm/aaaa".
+5. "date": em "answers", use "<question.id>": "YYYY-MM-DD" (ano com 4 dígitos, mês e dia com 2 dígitos, ex.: "1990-03-15"). Se houver campo de data de conclusão ou encerramento no formulário e a fala mencionar data de conclusão/encerramento/finalização, preencha esse campo em "answers" com "YYYY-MM-DD".
 6. "radio_group": em "answers", use "<question.id>": "<option.id exato da opção escolhida>".
 7. "checkbox_group" / múltipla escolha: em "checkboxAnswers", use "<option.id>": true para cada opção marcada. Se a opção tiver "hasComplement": true e houver detalhe falado, preencha também em "answers": "<option.id>_complement": "<detalhe>".
-8. "radio_with_fields": para opções sem complemento ("hasComplement": false), use em "answers": "<question.id>": "<option.id>". Para opções com complemento ("hasComplement": true), use em "answers": "<question.id>": "<valor>".
+8. "radio_with_fields": para opções sem complemento ("hasComplement": false), use em "answers": "<question.id>": "<option.id>". Para opções com complemento ("hasComplement": true), use em "answers": "<option.id>": "<valor>".
 9. "text_group": para cada subcampo em "options", use em "answers": "<option.id>": "<valor>". Para subcampos de nome de pessoa, preencha o nome completo falado com capitalização adequada, sem inventar sobrenomes ausentes.
-10. Encerramento ("closingData"): se o usuário mencionar data de encerramento/conclusão/atendimento ou nome do responsável ("responsável ..."), preencha "closingData": {{"date": "dd/mm/aaaa", "responsible": "<nome completo>"}}.
+10. Encerramento ("closingData"): se o usuário mencionar data de encerramento/conclusão/atendimento ou nome do responsável ("responsável ..."), preencha "closingData": {{"date": "YYYY-MM-DD", "responsible": "<nome completo>"}}.
 
 REGRAS DE FORMATAÇÃO E ANTI-ALUCINAÇÃO:
-- Datas: converta qualquer data falada ou numérica (ex.: "15 de março de 1990", "15/03/90", "2024-11-05") para o formato estrito "dd/mm/aaaa". Se o ano não for mencionado na fala, não invente o ano.
+- Datas: converta qualquer data falada ou numérica (ex.: "15 de março de 1990", "15/03/90", "2024-11-05") para o formato estrito "YYYY-MM-DD". Se o ano não for mencionado na fala, não invente o ano.
 - Idade e números: para idade ou campos numéricos, retorne apenas o número (ex.: "22 anos de idade" -> "22").
 - Nomes de pessoas: preencha sempre com o nome completo falado (ex.: prenome + sobrenomes ditos) com capitalização padrão em português, mas NUNCA adicione sobrenomes ou partes do nome que não tenham sido ditas.
 - Seções anteriores (secao_index != etapa_atual): NÃO altere campos que já estejam preenchidos em "respostas_atuais" ou "checkbox_atuais".
@@ -939,7 +939,7 @@ REGRAS DE FORMATAÇÃO E ANTI-ALUCINAÇÃO:
                     norm_opt = _normalizar_texto_chave(val_str)
                     if norm_opt in opts_map:
                         clean_answers[k] = opts_map[norm_opt]
-            elif q_type == "number" or "idade" in valid_question_labels.get(k, ""):
+            elif q_type == "number" or re.search(r"\bidade\b", valid_question_labels.get(k, "")):
                 clean_answers[k] = _extrair_numero_limpo(val_str)
             else:
                 clean_answers[k] = val_str
